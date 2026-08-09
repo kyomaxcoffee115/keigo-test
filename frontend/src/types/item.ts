@@ -31,12 +31,25 @@ export interface ItemApiResponse {
 export interface Location {
   id: number
   name: string
+  genre: LocationGenre
+  icon: LocationIcon
   createdAt: string
+}
+
+export type LocationGenre = 'office' | 'warehouse' | 'shelf' | 'store' | 'other'
+export type LocationIcon = 'office' | 'box' | 'shelf' | 'store' | 'pin'
+
+export interface LocationInput {
+  name: string
+  genre: LocationGenre
+  icon: LocationIcon
 }
 
 export interface LocationApiResponse {
   id: number
   name: string
+  genre?: LocationGenre
+  icon?: LocationIcon
   created_at?: string
   createdAt?: string
 }

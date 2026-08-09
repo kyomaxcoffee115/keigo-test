@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import { RouterLink, useRouter } from 'vue-router'
+import { RouterLink } from 'vue-router'
 
 import { useToast } from '@/composables/useToast'
+import { getLocationIcon } from '@/features/locations/presentation'
 import {
   type ItemFormErrors,
   type ItemFormValues,
@@ -11,7 +12,6 @@ import {
 import { itemService } from '@/services/itemService'
 import type { Location } from '@/types/item'
 
-const router = useRouter()
 const toast = useToast()
 
 const form = reactive<ItemFormValues>({
@@ -64,7 +64,10 @@ const submit = async () => {
       locationId: selectedLocationId.value === '' ? null : Number(selectedLocationId.value),
     })
     toast.success(`「${item.name}」を登録しました`)
-    await router.push({ name: 'items' })
+    form.name = ''
+    form.price = ''
+    form.comment = ''
+    document.querySelector<HTMLInputElement>('#name')?.focus()
   } catch (error) {
     submitError.value = error instanceof Error ? error.message : '品目を登録できませんでした。'
     toast.error('登録に失敗しました')
@@ -85,7 +88,7 @@ onMounted(async () => {
 <template>
   <section class="page-section page-section--form">
     <div class="content-width content-width--form">
-      <RouterLink class="back-link" to="/">
+      <RouterLink class="back-link" to="/items">
         <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m14 6-6 6 6 6" /></svg>
         品目一覧へ戻る
       </RouterLink>
@@ -94,7 +97,7 @@ onMounted(async () => {
         <div class="form-intro">
           <div class="eyebrow"><span /> NEW ITEM</div>
           <h1>品目を登録する</h1>
-          <p>新しい品目の基本情報を入力してください。登録後、品目一覧へ移動します。</p>
+          <p>登録後もこの画面に留まるため、続けて複数の品目を登録できます。</p>
           <div class="form-intro__note">
             <span aria-hidden="true">i</span>
             <p><strong>入力について</strong><br />「必須」の付いた項目は入力が必要です。</p>
@@ -194,20 +197,20 @@ onMounted(async () => {
             <select id="location" v-model="selectedLocationId" class="form-select" name="location">
               <option value="">未設定</option>
               <option v-for="location in locations" :key="location.id" :value="String(location.id)">
-                {{ location.name }}
+                {{ getLocationIcon(location.icon) }} {{ location.name }}
               </option>
             </select>
             <p class="field-help">場所は登録後にも品目一覧から変更できます。</p>
           </div>
 
           <div class="form-actions">
-            <RouterLink class="button button--ghost" to="/"> キャンセル </RouterLink>
+            <RouterLink class="button button--ghost" to="/items"> キャンセル </RouterLink>
             <button class="button button--primary" type="submit" :disabled="isSubmitting">
               <span v-if="isSubmitting" class="button-spinner" aria-hidden="true" />
               <svg v-else aria-hidden="true" viewBox="0 0 24 24">
                 <path d="M5 12.5 9.2 17 19 7" />
               </svg>
-              {{ isSubmitting ? '登録しています…' : 'この内容で登録する' }}
+              {{ isSubmitting ? '登録しています…' : '登録して続ける' }}
             </button>
           </div>
         </form>

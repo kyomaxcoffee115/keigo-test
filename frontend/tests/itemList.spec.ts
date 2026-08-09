@@ -4,8 +4,8 @@ import { sortItems } from '@/features/items/itemList'
 import type { Item, Location } from '@/types/item'
 
 const locations: Location[] = [
-  { id: 1, name: 'オフィス', createdAt: '2026-01-01T00:00:00Z' },
-  { id: 2, name: '倉庫', createdAt: '2026-01-01T00:00:00Z' },
+  { id: 1, name: 'オフィス', genre: 'office', icon: 'office', createdAt: '2026-01-01T00:00:00Z' },
+  { id: 2, name: '倉庫', genre: 'warehouse', icon: 'box', createdAt: '2026-01-01T00:00:00Z' },
 ]
 
 const items: Item[] = [
@@ -39,6 +39,12 @@ const items: Item[] = [
 ]
 
 describe('sortItems', () => {
+  it('sorts by ID in ascending order', () => {
+    expect(sortItems([...items].reverse(), locations, 'id', 'asc').map((item) => item.id)).toEqual([
+      1, 2, 3,
+    ])
+  })
+
   it('sorts by price in ascending order', () => {
     expect(sortItems(items, locations, 'price', 'asc').map((item) => item.id)).toEqual([2, 1, 3])
   })

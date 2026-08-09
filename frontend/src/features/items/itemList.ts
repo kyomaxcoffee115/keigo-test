@@ -1,6 +1,6 @@
 import type { Item, Location } from '@/types/item'
 
-export type SortKey = 'createdAt' | 'name' | 'price' | 'location'
+export type SortKey = 'id' | 'createdAt' | 'name' | 'price' | 'location'
 export type SortDirection = 'asc' | 'desc'
 
 export const sortItems = (
@@ -15,13 +15,14 @@ export const sortItems = (
 
   return [...items].sort((first, second) => {
     let comparison = 0
+    if (sortKey === 'id') comparison = first.id - second.id
     if (sortKey === 'name') comparison = collator.compare(first.name, second.name)
     if (sortKey === 'price') comparison = first.price - second.price
     if (sortKey === 'createdAt') comparison = first.createdAt.localeCompare(second.createdAt)
     if (sortKey === 'location') {
       comparison = collator.compare(
-        locationNames.get(first.locationId) ?? '未設定',
-        locationNames.get(second.locationId) ?? '未設定',
+        first.locationId === null ? '未設定' : (locationNames.get(first.locationId) ?? '未設定'),
+        second.locationId === null ? '未設定' : (locationNames.get(second.locationId) ?? '未設定'),
       )
     }
     return comparison === 0 ? first.id - second.id : comparison * direction

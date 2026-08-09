@@ -1,0 +1,30 @@
+{
+  "name": "item-master-backend",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "start": "node dist/server.js",
+    "build": "tsc -p tsconfig.json",
+    "type-check": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "db:setup": "tsx src/setupDatabase.ts"
+  },
+  "dependencies": {
+    "@hono/node-server": "2.1.0",
+    "hono": "4.13.1"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.13",
+    "tsx": "4.21.0",
+    "typescript": "5.9.2",
+    "vitest": "3.2.7"
+  },
+  "overrides": {
+    "esbuild": "0.28.1"
+  }
+}

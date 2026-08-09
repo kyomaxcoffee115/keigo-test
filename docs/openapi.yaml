@@ -1,0 +1,263 @@
+openapi: 3.2.0
+info:
+  title: シネ求管理システム API
+  version: 0.1.0
+servers:
+  - url: http://localhost:3000
+paths:
+  /api/items:
+    get:
+      summary: 品目一覧を取得する
+      parameters:
+        - name: sort
+          in: query
+          schema:
+            {
+              type: string,
+              enum: [id, createdAt, name, price, location],
+              default: id,
+            }
+        - name: order
+          in: query
+          schema: { type: string, enum: [asc, desc], default: asc }
+        - name: locationId
+          in: query
+          description: 場所IDまたは未設定を表す `unset`
+          schema:
+            oneOf:
+              - { type: integer, minimum: 1 }
+              - { type: string, const: unset }
+        - name: favorite
+          in: query
+          description: "trueの場合、お気に入りの品目だけを取得"
+          schema: { type: boolean, const: true }
+        - name: search
+          in: query
+          description: 品目名・コメントの部分一致検索
+          schema: { type: string, maxLength: 100 }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: pageSize
+          in: query
+          schema: { type: integer, enum: [10, 30], default: 10 }
+      responses:
+        "200":
+          description: 品目一覧
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - {
+                      type: array,
+                      items: { $ref: "#/components/schemas/Item" },
+                    }
+                  - { $ref: "#/components/schemas/ItemPage" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      summary: 品目を1件削除する
+      parameters:
+        - { $ref: "#/components/parameters/ItemId" }
+      responses:
+        "204": { description: 削除成功 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      summary: 品目を登録する
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateItem" }
+      responses:
+        "201":
+          description: 登録した品目
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Item" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/items/{itemId}:
+    patch:
+      summary: 品目のお気に入りまたは場所を変更する
+      parameters:
+        - { $ref: "#/components/parameters/ItemId" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              properties:
+                is_favorite: { type: boolean }
+                location_id: { type: [integer, "null"], minimum: 1 }
+      responses:
+        "200":
+          description: 変更後の品目
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Item" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/locations:
+    get:
+      summary: 場所一覧を名前順で取得する
+      responses:
+        "200":
+          description: 場所一覧
+          content:
+            application/json:
+              schema:
+                {
+                  type: array,
+                  items: { $ref: "#/components/schemas/Location" },
+                }
+    post:
+      summary: 場所を登録する
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 50 }
+                genre: { $ref: "#/components/schemas/LocationGenre" }
+                icon: { $ref: "#/components/schemas/LocationIcon" }
+      responses:
+        "201":
+          description: 登録した場所
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Location" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+  /api/locations/{locationId}:
+    patch:
+      summary: 場所の名前・ジャンル・アイコンを変更する
+      parameters:
+        - { $ref: "#/components/parameters/LocationId" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, genre, icon]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 50 }
+                genre: { $ref: "#/components/schemas/LocationGenre" }
+                icon: { $ref: "#/components/schemas/LocationIcon" }
+      responses:
+        "200":
+          description: 更新した場所
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Location" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      summary: 場所を削除し、紐づく品目を更新する
+      parameters:
+        - { $ref: "#/components/parameters/LocationId" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  required: [action]
+                  properties:
+                    action: { type: string, const: unset }
+                - type: object
+                  required: [action, target_location_id]
+                  properties:
+                    action: { type: string, const: move }
+                    target_location_id: { type: integer, minimum: 1 }
+      responses:
+        "200":
+          description: 削除結果
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [affected_item_count]
+                properties:
+                  affected_item_count: { type: integer, minimum: 0 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+components:
+  parameters:
+    ItemId:
+      name: itemId
+      in: path
+      required: true
+      schema: { type: integer, minimum: 1 }
+    LocationId:
+      name: locationId
+      in: path
+      required: true
+      schema: { type: integer, minimum: 1 }
+  schemas:
+    Item:
+      type: object
+      required: [id, name, price, comment, created_at, is_favorite, location_id]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        price: { type: integer }
+        comment: { type: string }
+        created_at: { type: string, format: date-time }
+        is_favorite: { type: boolean }
+        location_id: { type: [integer, "null"] }
+    ItemPage:
+      type: object
+      required: [items, total, page, page_size, total_pages]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/Item" } }
+        total: { type: integer, minimum: 0 }
+        page: { type: integer, minimum: 1 }
+        page_size: { type: integer, enum: [10, 30] }
+        total_pages: { type: integer, minimum: 1 }
+    CreateItem:
+      type: object
+      required: [name, price, comment, locationId]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        price: { type: integer, minimum: 0 }
+        comment: { type: string, maxLength: 500 }
+        locationId: { type: [integer, "null"], minimum: 1 }
+    Location:
+      type: object
+      required: [id, name, genre, icon, created_at]
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        genre: { $ref: "#/components/schemas/LocationGenre" }
+        icon: { $ref: "#/components/schemas/LocationIcon" }
+        created_at: { type: string, format: date-time }
+    LocationGenre:
+      type: string
+      enum: [office, warehouse, shelf, store, other]
+    LocationIcon:
+      type: string
+      enum: [office, box, shelf, store, pin]
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string }
+  responses:
+    BadRequest:
+      description: 入力またはクエリが不正
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotFound:
+      description: 対象データが存在しない
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }

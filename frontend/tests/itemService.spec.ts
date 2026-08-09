@@ -59,4 +59,38 @@ describe('itemService mock data', () => {
     const updatedItem = (await itemService.getItems()).find((item) => item.id === created.id)
     expect(updatedItem?.locationId).toBe(destination.id)
   })
+
+  it('filters favorites and deletes one item', async () => {
+    const favorites = await itemService.getItemPage({
+      page: 1,
+      pageSize: 10,
+      favorite: true,
+    })
+    expect(favorites.items.every((item) => item.isFavorite)).toBe(true)
+
+    const target = favorites.items[0]
+    expect(target).toBeDefined()
+    if (!target) return
+    await itemService.deleteItem(target.id)
+    expect((await itemService.getItems()).some((item) => item.id === target.id)).toBe(false)
+  })
+
+  it('updates a location genre and icon', async () => {
+    const target = (await itemService.getLocations())[0]
+    expect(target).toBeDefined()
+    if (!target) return
+
+    const updated = await itemService.updateLocationMaster(target.id, {
+      name: target.name,
+      genre: 'store',
+      icon: 'store',
+    })
+    expect(updated).toMatchObject({ genre: 'store', icon: 'store' })
+    expect(
+      (await itemService.getLocations()).find((location) => location.id === target.id),
+    ).toMatchObject({
+      genre: 'store',
+      icon: 'store',
+    })
+  })
 })

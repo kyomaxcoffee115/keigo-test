@@ -21,7 +21,7 @@ describe('register flow', () => {
     document.body.innerHTML = ''
   })
 
-  it('registers a valid item and navigates to the item list', async () => {
+  it('registers a valid item, clears the form, and stays on the registration page', async () => {
     const mountPoint = document.createElement('div')
     document.body.append(mountPoint)
     createApp(App).use(router).mount(mountPoint)
@@ -43,7 +43,9 @@ describe('register flow', () => {
 
     await waitForRegistration()
 
-    expect(router.currentRoute.value.name).toBe('items')
+    expect(router.currentRoute.value.name).toBe('register')
+    expect(nameInput.value).toBe('')
+    expect(priceInput.value).toBe('')
     expect((await itemService.getItems()).some((item) => item.name === '登録動作テスト')).toBe(true)
   })
 })
