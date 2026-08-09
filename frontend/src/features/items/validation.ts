@@ -1,6 +1,6 @@
 export interface ItemFormValues {
   name: string
-  price: string
+  price: string | number
   comment: string
 }
 
@@ -16,10 +16,12 @@ export const validateItemForm = (values: ItemFormValues): ItemFormErrors => {
     errors.name = '品目名は100文字以内で入力してください'
   }
 
-  if (values.price.trim() === '') {
+  const priceInput = String(values.price).trim()
+
+  if (priceInput === '') {
     errors.price = '金額を入力してください'
   } else {
-    const price = Number(values.price)
+    const price = Number(priceInput)
     if (!Number.isInteger(price) || price < 0) {
       errors.price = '金額は0以上の整数で入力してください'
     } else if (!Number.isSafeInteger(price)) {

@@ -8,6 +8,7 @@ import ToastRegion from '@/components/ToastRegion.vue'
 <template>
   <a class="skip-link" href="#main-content">メインコンテンツへ移動</a>
   <div class="app-shell">
+    <div class="ambient-background" aria-hidden="true"><span /><span /><span /></div>
     <AppHeader />
     <main id="main-content" class="main-content" tabindex="-1">
       <RouterView />

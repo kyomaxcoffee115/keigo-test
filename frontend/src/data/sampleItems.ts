@@ -7,6 +7,8 @@ export const sampleItems: Item[] = [
     price: 120000,
     comment: '第10世代CPU搭載、練習用サンプル',
     createdAt: '2026-05-10T09:23:45Z',
+    isFavorite: true,
+    locationId: 1,
   },
   {
     id: 2,
@@ -14,6 +16,8 @@ export const sampleItems: Item[] = [
     price: 80000,
     comment: '64GB、イヤホン付属',
     createdAt: '2026-06-12T14:05:12Z',
+    isFavorite: true,
+    locationId: 2,
   },
   {
     id: 3,
@@ -21,6 +25,8 @@ export const sampleItems: Item[] = [
     price: 2500,
     comment: '',
     createdAt: '2026-01-15T11:00:00Z',
+    isFavorite: false,
+    locationId: 3,
   },
   {
     id: 4,
@@ -28,6 +34,8 @@ export const sampleItems: Item[] = [
     price: 1800,
     comment: '日本語配列',
     createdAt: '2026-02-20T08:30:00Z',
+    isFavorite: false,
+    locationId: 2,
   },
   {
     id: 5,
@@ -35,6 +43,8 @@ export const sampleItems: Item[] = [
     price: 30000,
     comment: 'フルHD、IPS',
     createdAt: '2026-03-03T16:45:30Z',
+    isFavorite: true,
+    locationId: 1,
   },
   {
     id: 6,
@@ -42,6 +52,8 @@ export const sampleItems: Item[] = [
     price: 7000,
     comment: 'USB3.0対応',
     createdAt: '2026-04-01T10:10:10Z',
+    isFavorite: false,
+    locationId: 1,
   },
   {
     id: 7,
@@ -49,6 +61,8 @@ export const sampleItems: Item[] = [
     price: 800,
     comment: '',
     createdAt: '2026-05-05T12:00:00Z',
+    isFavorite: false,
+    locationId: 3,
   },
   {
     id: 8,
@@ -56,5 +70,7 @@ export const sampleItems: Item[] = [
     price: 3500,
     comment: '純正互換品',
     createdAt: '2026-06-18T18:20:00Z',
+    isFavorite: false,
+    locationId: null,
   },
 ]

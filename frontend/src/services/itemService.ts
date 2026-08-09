@@ -1,7 +1,16 @@
 import { sampleItems } from '@/data/sampleItems'
-import type { CreateItemInput, Item, ItemApiResponse } from '@/types/item'
+import { sampleLocations } from '@/data/sampleLocations'
+import type {
+  CreateItemInput,
+  Item,
+  ItemApiResponse,
+  Location,
+  LocationApiResponse,
+  LocationDeleteAction,
+} from '@/types/item'
 
 const STORAGE_KEY = 'item-master.items.v1'
+const LOCATIONS_STORAGE_KEY = 'item-master.locations.v1'
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '')
 const API_MODE = import.meta.env.VITE_API_MODE ?? 'mock'
 const MOCK_DELAY_MS = 350
@@ -22,6 +31,24 @@ const mapApiItem = (item: ItemApiResponse): Item => ({
   price: item.price,
   comment: item.comment ?? '',
   createdAt: item.createdAt ?? item.created_at ?? new Date().toISOString(),
+  isFavorite: item.isFavorite ?? item.is_favorite ?? false,
+  locationId: item.locationId ?? item.location_id ?? null,
+})
+
+const mapApiLocation = (location: LocationApiResponse): Location => ({
+  id: location.id,
+  name: location.name,
+  createdAt: location.createdAt ?? location.created_at ?? new Date().toISOString(),
+})
+
+const normalizeItem = (item: Partial<Item>): Item => ({
+  id: item.id ?? 0,
+  name: item.name ?? '',
+  price: item.price ?? 0,
+  comment: item.comment ?? '',
+  createdAt: item.createdAt ?? new Date().toISOString(),
+  isFavorite: item.isFavorite ?? false,
+  locationId: item.locationId ?? null,
 })
 
 const readStoredItems = (): Item[] => {
@@ -35,10 +62,30 @@ const readStoredItems = (): Item[] => {
   try {
     const parsed: unknown = JSON.parse(stored)
     if (!Array.isArray(parsed)) throw new Error('Invalid mock data')
-    return parsed as Item[]
+    const normalizedItems = parsed.map((item) => normalizeItem(item as Partial<Item>))
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(normalizedItems))
+    return normalizedItems
   } catch {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(sampleItems))
     return structuredClone(sampleItems)
+  }
+}
+
+const readStoredLocations = (): Location[] => {
+  const stored = localStorage.getItem(LOCATIONS_STORAGE_KEY)
+
+  if (!stored) {
+    localStorage.setItem(LOCATIONS_STORAGE_KEY, JSON.stringify(sampleLocations))
+    return structuredClone(sampleLocations)
+  }
+
+  try {
+    const parsed: unknown = JSON.parse(stored)
+    if (!Array.isArray(parsed)) throw new Error('Invalid mock locations')
+    return parsed as Location[]
+  } catch {
+    localStorage.setItem(LOCATIONS_STORAGE_KEY, JSON.stringify(sampleLocations))
+    return structuredClone(sampleLocations)
   }
 }
 
@@ -87,6 +134,7 @@ const createItem = async (input: CreateItemInput): Promise<Item> => {
       ...input,
       id: items.reduce((largestId, item) => Math.max(largestId, item.id), 0) + 1,
       createdAt: new Date().toISOString(),
+      isFavorite: false,
     }
     localStorage.setItem(STORAGE_KEY, JSON.stringify([...items, createdItem]))
     return createdItem
@@ -99,7 +147,142 @@ const createItem = async (input: CreateItemInput): Promise<Item> => {
   return mapApiItem(response)
 }
 
+const updateStoredItem = (itemId: number, updates: Partial<Item>): Item => {
+  const items = readStoredItems()
+  const itemIndex = items.findIndex((item) => item.id === itemId)
+  if (itemIndex === -1) throw new ItemServiceError('対象の品目が見つかりませんでした。')
+
+  const currentItem = items[itemIndex]
+  if (!currentItem) throw new ItemServiceError('対象の品目が見つかりませんでした。')
+  const updatedItem = { ...currentItem, ...updates }
+  items[itemIndex] = updatedItem
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(items))
+  return updatedItem
+}
+
+const setFavorite = async (itemId: number, isFavorite: boolean): Promise<Item> => {
+  if (API_MODE === 'mock') {
+    await wait(MOCK_DELAY_MS / 2)
+    return updateStoredItem(itemId, { isFavorite })
+  }
+
+  return mapApiItem(
+    await request<ItemApiResponse>(`/api/items/${itemId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ is_favorite: isFavorite }),
+    }),
+  )
+}
+
+const updateLocation = async (itemId: number, locationId: number | null): Promise<Item> => {
+  if (API_MODE === 'mock') {
+    await wait(MOCK_DELAY_MS / 2)
+    if (
+      locationId !== null &&
+      !readStoredLocations().some((location) => location.id === locationId)
+    ) {
+      throw new ItemServiceError('選択した場所が見つかりませんでした。')
+    }
+    return updateStoredItem(itemId, { locationId })
+  }
+
+  return mapApiItem(
+    await request<ItemApiResponse>(`/api/items/${itemId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ location_id: locationId }),
+    }),
+  )
+}
+
+const getLocations = async (): Promise<Location[]> => {
+  if (API_MODE === 'mock') {
+    await wait(MOCK_DELAY_MS)
+    return readStoredLocations().sort((a, b) => a.name.localeCompare(b.name, 'ja'))
+  }
+
+  return (await request<LocationApiResponse[]>('/api/locations'))
+    .map(mapApiLocation)
+    .sort((a, b) => a.name.localeCompare(b.name, 'ja'))
+}
+
+const createLocation = async (name: string): Promise<Location> => {
+  const normalizedName = name.trim()
+  if (!normalizedName) throw new ItemServiceError('場所名を入力してください。')
+  if (normalizedName.length > 50)
+    throw new ItemServiceError('場所名は50文字以内で入力してください。')
+
+  if (API_MODE === 'mock') {
+    await wait(MOCK_DELAY_MS / 2)
+    const locations = readStoredLocations()
+    if (locations.some((location) => location.name === normalizedName)) {
+      throw new ItemServiceError('同じ名前の場所がすでに登録されています。')
+    }
+    const location: Location = {
+      id: locations.reduce((largestId, current) => Math.max(largestId, current.id), 0) + 1,
+      name: normalizedName,
+      createdAt: new Date().toISOString(),
+    }
+    localStorage.setItem(LOCATIONS_STORAGE_KEY, JSON.stringify([...locations, location]))
+    return location
+  }
+
+  return mapApiLocation(
+    await request<LocationApiResponse>('/api/locations', {
+      method: 'POST',
+      body: JSON.stringify({ name: normalizedName }),
+    }),
+  )
+}
+
+const deleteLocation = async (
+  locationId: number,
+  action: LocationDeleteAction,
+): Promise<number> => {
+  if (API_MODE === 'mock') {
+    await wait(MOCK_DELAY_MS / 2)
+    const locations = readStoredLocations()
+    if (!locations.some((location) => location.id === locationId)) {
+      throw new ItemServiceError('対象の場所が見つかりませんでした。')
+    }
+    if (
+      action.type === 'move' &&
+      (action.targetLocationId === locationId ||
+        !locations.some((location) => location.id === action.targetLocationId))
+    ) {
+      throw new ItemServiceError('移動先の場所を選択してください。')
+    }
+
+    const items = readStoredItems()
+    const affectedItems = items.filter((item) => item.locationId === locationId)
+    const nextLocationId = action.type === 'move' ? action.targetLocationId : null
+    const updatedItems = items.map((item) =>
+      item.locationId === locationId ? { ...item, locationId: nextLocationId } : item,
+    )
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(updatedItems))
+    localStorage.setItem(
+      LOCATIONS_STORAGE_KEY,
+      JSON.stringify(locations.filter((location) => location.id !== locationId)),
+    )
+    return affectedItems.length
+  }
+
+  const response = await request<{ affected_item_count: number }>(`/api/locations/${locationId}`, {
+    method: 'DELETE',
+    body: JSON.stringify(
+      action.type === 'move'
+        ? { action: 'move', target_location_id: action.targetLocationId }
+        : { action: 'unset' },
+    ),
+  })
+  return response.affected_item_count
+}
+
 export const itemService = {
   getItems,
   createItem,
+  setFavorite,
+  updateLocation,
+  getLocations,
+  createLocation,
+  deleteLocation,
 }

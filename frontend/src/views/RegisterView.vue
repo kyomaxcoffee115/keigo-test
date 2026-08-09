@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 
 import { useToast } from '@/composables/useToast'
@@ -9,6 +9,7 @@ import {
   validateItemForm,
 } from '@/features/items/validation'
 import { itemService } from '@/services/itemService'
+import type { Location } from '@/types/item'
 
 const router = useRouter()
 const toast = useToast()
@@ -21,6 +22,8 @@ const form = reactive<ItemFormValues>({
 const errors = reactive<ItemFormErrors>({})
 const submitError = ref('')
 const isSubmitting = ref(false)
+const locations = ref<Location[]>([])
+const selectedLocationId = ref('')
 const nameLength = computed(() => form.name.length)
 const commentLength = computed(() => form.comment.length)
 
@@ -58,6 +61,7 @@ const submit = async () => {
       name: form.name.trim(),
       price: Number(form.price),
       comment: form.comment.trim(),
+      locationId: selectedLocationId.value === '' ? null : Number(selectedLocationId.value),
     })
     toast.success(`「${item.name}」を登録しました`)
     await router.push({ name: 'items' })
@@ -68,6 +72,14 @@ const submit = async () => {
     isSubmitting.value = false
   }
 }
+
+onMounted(async () => {
+  try {
+    locations.value = await itemService.getLocations()
+  } catch (error) {
+    toast.error(error instanceof Error ? error.message : '場所一覧を取得できませんでした。')
+  }
+})
 </script>
 
 <template>
@@ -172,6 +184,20 @@ const submit = async () => {
               {{ errors.comment }}
             </p>
             <p v-else id="comment-help" class="field-help">改行を含めて500文字まで入力できます。</p>
+          </div>
+
+          <div class="field-group">
+            <div class="field-label-row">
+              <label for="location">場所 <span class="optional-badge">任意</span></label>
+              <RouterLink class="inline-link" to="/locations">場所を管理</RouterLink>
+            </div>
+            <select id="location" v-model="selectedLocationId" class="form-select" name="location">
+              <option value="">未設定</option>
+              <option v-for="location in locations" :key="location.id" :value="String(location.id)">
+                {{ location.name }}
+              </option>
+            </select>
+            <p class="field-help">場所は登録後にも品目一覧から変更できます。</p>
           </div>
 
           <div class="form-actions">

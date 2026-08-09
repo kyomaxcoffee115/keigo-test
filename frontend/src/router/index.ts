@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
 
 import ItemsView from '@/views/ItemsView.vue'
+import LocationsView from '@/views/LocationsView.vue'
 import RegisterView from '@/views/RegisterView.vue'
 
 const router = createRouter({
@@ -18,6 +19,12 @@ const router = createRouter({
       name: 'register',
       component: RegisterView,
       meta: { title: '品目登録' },
+    },
+    {
+      path: '/locations',
+      name: 'locations',
+      component: LocationsView,
+      meta: { title: '場所管理' },
     },
     {
       path: '/:pathMatch(.*)*',
