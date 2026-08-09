@@ -12,7 +12,9 @@
     "build": "tsc -p tsconfig.json",
     "type-check": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
-    "db:setup": "tsx src/setupDatabase.ts"
+    "db:setup": "tsx src/setupDatabase.ts",
+    "admin:create": "tsx src/createAdmin.ts",
+    "admin:reset": "tsx src/resetAdmin.ts"
   },
   "dependencies": {
     "@hono/node-server": "2.1.0",

@@ -1,5 +1,11 @@
 <script setup lang="ts">
-import { RouterLink } from 'vue-router'
+import { RouterLink, useRouter } from 'vue-router'
+import { authState, logout } from '@/services/authService'
+const router = useRouter()
+const signOut = async () => {
+  await logout()
+  await router.push('/login')
+}
 </script>
 
 <template>
@@ -13,7 +19,7 @@ import { RouterLink } from 'vue-router'
         </span>
       </RouterLink>
 
-      <nav class="global-nav" aria-label="メインナビゲーション">
+      <nav v-if="authState.user" class="global-nav" aria-label="メインナビゲーション">
         <RouterLink to="/" exact-active-class="is-active">
           <svg aria-hidden="true" viewBox="0 0 24 24">
             <rect x="4" y="4" width="6" height="6" rx="1" />
@@ -35,6 +41,10 @@ import { RouterLink } from 'vue-router'
           </svg>
           新規登録
         </RouterLink>
+        <RouterLink to="/operations/dashboard">ダッシュボード</RouterLink>
+        <button class="global-nav__logout" type="button" @click="signOut">
+          {{ authState.user.display_name }}・ログアウト
+        </button>
       </nav>
     </div>
   </header>

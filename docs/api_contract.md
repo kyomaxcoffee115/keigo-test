@@ -1,5 +1,21 @@
 # API Contract
 
+## 業務拡張API
+
+全ての`/api`（`/api/auth/signup`、`/api/auth/login`を除く）はHttpOnlyセッションCookieを要求します。`admin`は全操作、`operator`は登録・更新・CSV取込、`viewer`は参照・CSV出力のみ実行できます。
+
+| 領域 | エンドポイント |
+| --- | --- |
+| 認証 | `POST /api/auth/signup`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`, `POST /api/auth/change-password` |
+| 管理 | `GET /api/admin/users`, `PATCH /api/admin/users/:id`, `POST /api/admin/users/:id/reset-password`, `GET /api/audit-logs` |
+| 在庫 | `GET /api/dashboard`, `GET /api/inventory`, `GET|POST /api/stock-movements` |
+| 棚卸 | `GET|POST /api/stocktakes`, `GET|PATCH /api/stocktakes/:id`, `POST /api/stocktakes/:id/complete` |
+| 発注 | `GET|POST /api/suppliers`, `GET|POST /api/purchase-orders`, `POST /api/purchase-orders/:id/order`, `POST /api/purchase-orders/:id/receive`, `POST /api/purchase-orders/:id/cancel` |
+| CSV | `GET /api/csv/templates/:type`, `GET /api/csv/exports/:type`, `POST /api/csv/imports/:type/preview`, `POST /api/csv/imports/:id/commit` |
+| バックアップ | `GET|POST /api/admin/backups`, `GET /api/admin/backups/:name/download` |
+
+品目CSVは`id,name,price,comment,is_favorite,reorder_point`、在庫CSVは`item_id,item_name,location_id,location_name,quantity`です。プレビューにエラーが1件でもあれば確定できず、確定は全行を単一トランザクションで処理します。
+
 ## 1. 契約の位置づけ
 
 - 機械可読な正本: [`openapi.yaml`](openapi.yaml)

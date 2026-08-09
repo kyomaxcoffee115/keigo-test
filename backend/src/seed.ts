@@ -122,6 +122,18 @@ export const seedDatabase = (
         item.createdAt,
       );
     }
+    const insertBalance = database.prepare(
+      "INSERT INTO inventory_balances (item_id, location_id, quantity) VALUES (?, ?, 1)",
+    );
+    const insertOpening = database.prepare(
+      "INSERT INTO stock_movements (item_id, movement_type, quantity, to_location_id, reason) VALUES (?, 'opening', 1, ?, '初期サンプル在庫')",
+    );
+    for (const item of sampleItems) {
+      const locationId = INITIAL_LOCATION_IDS.get(item.id);
+      if (!locationId) continue;
+      insertBalance.run(item.id, locationId);
+      insertOpening.run(item.id, locationId);
+    }
     database.exec("COMMIT");
     return {
       seeded: true,

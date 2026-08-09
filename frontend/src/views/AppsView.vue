@@ -1,11 +1,64 @@
 <script setup lang="ts">
 import { RouterLink } from 'vue-router'
 
-const plannedApps = [
-  { name: '在庫移動', description: '場所間の在庫移動を記録します。', code: 'MOVE' },
-  { name: '棚卸管理', description: '実在庫数の確認と差異を管理します。', code: 'COUNT' },
-  { name: '発注管理', description: '不足品目の発注状況を管理します。', code: 'ORDER' },
+import { computed } from 'vue'
+import { authState } from '@/services/authService'
+const apps = [
+  {
+    name: 'ダッシュボード',
+    description: '不足在庫や業務状況をひと目で確認します。',
+    code: 'DASH',
+    page: 'dashboard',
+  },
+  {
+    name: '在庫管理',
+    description: '入庫・出庫・場所間移動を記録します。',
+    code: 'STOCK',
+    page: 'inventory',
+  },
+  {
+    name: '棚卸管理',
+    description: '実在庫数と差異を確定します。',
+    code: 'COUNT',
+    page: 'stocktakes',
+  },
+  {
+    name: '発注管理',
+    description: '仕入先への発注と入荷を管理します。',
+    code: 'ORDER',
+    page: 'purchases',
+  },
+  {
+    name: 'CSV管理',
+    description: '品目・在庫のCSV取込と出力を行います。',
+    code: 'CSV',
+    page: 'csv',
+  },
+  {
+    name: '操作履歴',
+    description: '重要な操作の記録を確認します。',
+    code: 'AUDIT',
+    page: 'audit',
+    admin: true,
+  },
+  {
+    name: 'アカウント管理',
+    description: '利用申請の承認と権限を管理します。',
+    code: 'ADMIN',
+    page: 'admin',
+    admin: true,
+  },
+  {
+    name: 'バックアップ',
+    description: 'SQLiteバックアップの作成とダウンロードを行います。',
+    code: 'BACKUP',
+    page: 'backups',
+    admin: true,
+  },
 ]
+const visibleApps = computed(() =>
+  apps.filter((app) => !app.admin || authState.user?.role === 'admin'),
+)
 </script>
 
 <template>
@@ -31,15 +84,15 @@ const plannedApps = [
           <strong>開く →</strong>
         </RouterLink>
         <RouterLink
-          v-for="app in plannedApps"
+          v-for="app in visibleApps"
           :key="app.code"
-          class="app-card app-card--planned"
-          :to="`/apps/${app.code.toLowerCase()}`"
+          class="app-card app-card--active"
+          :to="`/operations/${app.page}`"
         >
           <span class="app-card__code">{{ app.code }}</span>
           <h2>{{ app.name }}</h2>
           <p>{{ app.description }}</p>
-          <strong>モックを開く →</strong>
+          <strong>開く →</strong>
         </RouterLink>
       </div>
     </div>

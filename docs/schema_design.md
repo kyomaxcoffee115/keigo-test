@@ -94,6 +94,7 @@ locations (1) ───────────< (0..N) items
 | ---------- | ----------------------------------------------------------------------------------- |
 | 1          | `items`、`locations`、基本インデックスを作成                                        |
 | 2          | `locations.genre`と`locations.icon`を追加し、既存の倉庫・オフィス・棚へ初期値を設定 |
+| 3          | 認証、在庫、棚卸、発注、CSV、監査テーブルとアーカイブ列を追加                         |
 
 マイグレーションの正本は`backend/src/database.ts`です。スキーマ変更時は、既存バージョンを書き換えず、新しい連番を追加します。
 
@@ -108,3 +109,16 @@ locations (1) ───────────< (0..N) items
 - `items.sqlite-shm`（存在する場合）
 
 DB、WAL、SHMファイルはGit管理しません。
+
+## 7. 業務拡張（migration 3）
+
+| 区分 | テーブル | 役割 |
+| --- | --- | --- |
+| 認証 | `users`, `sessions` | 利用申請、権限、状態、12時間セッション |
+| 監査 | `audit_logs` | 操作者・対象・操作概要を保存 |
+| 在庫 | `inventory_balances`, `stock_movements` | 品目×場所の残数と不変の入出庫履歴 |
+| 棚卸 | `stocktakes`, `stocktake_lines` | 帳簿数・実数・確定差異 |
+| 発注 | `suppliers`, `purchase_orders`, `purchase_order_lines`, `purchase_receipts` | 仕入先、発注、部分入荷 |
+| CSV | `csv_imports` | 1時間有効・一回限りの取込プレビュー |
+
+`inventory_balances`は`(item_id, location_id)`を主キーとし、数量は0以上の整数です。残高変更と`stock_movements`の記録は同一トランザクションで行います。migration 3で設定済み品目を対応場所の数量1・`opening`履歴へ移行します。`items`と`locations`には`archived_at`を追加し、履歴が存在するデータはアーカイブします。

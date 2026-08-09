@@ -1,18 +1,25 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { createApp } from "./app.js";
+import { createSession } from "./auth.js";
 import { openDatabase, type AppDatabase } from "./database.js";
 
 let database: AppDatabase;
+let sessionToken: string;
 
 beforeEach(() => {
   database = openDatabase(":memory:");
+  database.prepare("INSERT INTO users (user_id, display_name, password_hash, password_salt, role, status) VALUES ('tester', 'テスト管理者', 'x', 'x', 'admin', 'active')").run();
+  sessionToken = createSession(database, 1);
 });
 
 afterEach(() => database.close());
 
-const request = (path: string, init?: RequestInit) =>
-  createApp(database).request(path, init);
+const request = (path: string, init?: RequestInit) => {
+  const headers = new Headers(init?.headers);
+  headers.set("Cookie", `cinekyu_session=${sessionToken}`);
+  return createApp(database).request(path, { ...init, headers });
+};
 const jsonRequest = (method: string, body: unknown): RequestInit => ({
   method,
   headers: { "Content-Type": "application/json" },

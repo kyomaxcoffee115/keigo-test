@@ -14,8 +14,7 @@ import type {
 const STORAGE_KEY = 'item-master.items.v1'
 const LOCATIONS_STORAGE_KEY = 'item-master.locations.v1'
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '')
-const API_MODE =
-  import.meta.env.MODE === 'test' ? 'mock' : (import.meta.env.VITE_API_MODE ?? 'mock')
+const API_MODE = import.meta.env.MODE === 'test' ? 'mock' : (import.meta.env.VITE_API_MODE ?? 'api')
 const MOCK_DELAY_MS = 350
 
 export interface ItemQuery {
@@ -117,6 +116,7 @@ const request = async <T>(path: string, init?: RequestInit): Promise<T> => {
 
   try {
     response = await fetch(`${API_BASE_URL}${path}`, {
+      credentials: 'include',
       ...init,
       headers: {
         Accept: 'application/json',

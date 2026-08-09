@@ -25,6 +25,7 @@ backend/
 ```bash
 npm install
 npm run db:setup
+npm run admin:create admin "初期管理者" "12文字以上の安全なパスワード"
 npm run dev
 ```
 
@@ -35,6 +36,10 @@ npm run type-check
 npm test
 npm run build
 ```
+
+利用申請は`pending`で作成されます。初期管理者でログインし、アカウント管理から`active`と権限を設定してください。バックアップは管理者APIで作成され、`data/backups/`に保存されます。
+
+管理者のログインを復旧する場合は、バックエンド停止後に`npm run admin:reset admin "新しい12文字以上のパスワード"`を実行します。
 
 ## 設計資料
 

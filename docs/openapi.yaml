@@ -1,7 +1,12 @@
 openapi: 3.2.0
 info:
   title: シネ求管理システム API
-  version: 0.1.0
+  version: 0.2.0
+  description: |
+    セッション認証付きの品目・場所・在庫・棚卸・発注・CSV管理APIです。
+    追加API: /api/auth/*, /api/admin/users, /api/dashboard, /api/inventory,
+    /api/stock-movements, /api/stocktakes, /api/suppliers, /api/purchase-orders,
+    /api/csv/*, /api/audit-logs, /api/admin/backups。
 servers:
   - url: http://localhost:3000
 paths:

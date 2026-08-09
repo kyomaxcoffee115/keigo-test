@@ -15,7 +15,7 @@ describe("seedDatabase", () => {
   it("スキーママイグレーションの適用履歴を保存する", () => {
     expect(
       database.prepare("SELECT version FROM schema_migrations").all(),
-    ).toEqual([{ version: 1 }, { version: 2 }]);
+    ).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }]);
   });
 
   it("50品目と3場所を投入して再実行時は重複させない", () => {
@@ -68,4 +68,12 @@ describe("seedDatabase", () => {
       database.prepare("SELECT genre, icon FROM locations WHERE id = 1").get(),
     ).toMatchObject({ genre: "warehouse", icon: "box" });
   });
+
+  it("場所設定済みの初期品目を開始在庫1として登録する", () => {
+    seedDatabase(database);
+    expect(
+      database.prepare("SELECT quantity FROM inventory_balances WHERE item_id = 1 AND location_id = 1").get(),
+    ).toMatchObject({ quantity: 1 });
+  });
+
 });

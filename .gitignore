@@ -12,6 +12,7 @@
 backend/data/*.sqlite
 backend/data/*.sqlite-shm
 backend/data/*.sqlite-wal
+backend/data/backups/
 
 # Tool and OS files
 .DS_Store
