@@ -48,9 +48,19 @@ QRラベルは`PUBLIC_APP_URL/?asset=CG-000001`形式でログイン必須のVie
 - `GET /notifications`はログイン中の本人の通知だけを返し、`POST /notifications/{notificationId}/read`で既読にする。
 - `POST /notifications/refresh`はローカル開発・運用向けの返却期限通知生成であり、D1工程では同じサービスをCronから実行する。
 - `GET /search?q=`は機材、案件、場所を横断検索する。`GET /reports/assets.csv`は権限を持つ利用者へExcelで扱えるUTF-8 BOM付きCSVを返す。
+- `GET /reports/budgets`、`/reports/maintenance-costs`、`/reports/stocktakes`は業務集計を返す。各`.csv`エンドポイントは同じ集計をCSVで出力する。
 
 ## システム管理とバックアップ
 
 - 管理者は`PATCH /admin/users/{userId}`で利用者を有効化・停止できる。停止時はその利用者の有効セッションをすべて失効し、自分自身と最後の有効管理者は停止できない。
 - 管理者は`/admin/sessions`で有効セッションを確認し、個別に強制失効できる。監査閲覧者と管理者は`/reports/audit-logs`を参照できる。
 - SQLiteバックアップは`npm run db:backup --workspace backend -- --output <path>`、復元は`npm run db:restore --workspace backend -- --source <path> --confirm RESTORE`で行う。復元時は既存DBの事前バックアップを自動作成する。
+
+## オフライン閲覧
+
+- Service Workerは閲覧済みの`/assets/by-code/{assetCode}`と`/my-reservations`だけを端末に保持し、通信断中は保存済み情報だけを返す。
+- 通信断中の更新APIは実行しない。ログアウト時には機材詳細・自分の予定の端末キャッシュを削除する。
+
+## 保存検索
+
+- `GET /saved-searches`、`POST /saved-searches`、`DELETE /saved-searches/{searchId}`で利用者本人の機材検索条件だけを管理する。保存対象は検索語と機材状態で、他ユーザーの条件は参照・変更できない。

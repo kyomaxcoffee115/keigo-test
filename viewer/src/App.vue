@@ -9,6 +9,7 @@ import LabelPrintView from "./LabelPrintView.vue";
 import MaintenancePanel from "./MaintenancePanel.vue";
 import OperationsPanel from "./OperationsPanel.vue";
 import AdminPanel from "./AdminPanel.vue";
+import ReportsPanel from "./ReportsPanel.vue";
 import QrScanner from "./QrScanner.vue";
 import ProcurementPanel from "./ProcurementPanel.vue";
 import ReservationPanel from "./ReservationPanel.vue";
@@ -28,9 +29,17 @@ interface AssetPage {
   items: Asset[];
   total: number;
 }
+interface SavedSearch {
+  id: number;
+  name: string;
+  filters: { query: string; status: string };
+}
 
 const assets = ref<Asset[]>([]);
 const query = ref("");
+const assetStatus = ref("");
+const savedSearches = ref<SavedSearch[]>([]);
+const selectedSavedSearchId = ref<number | null>(null);
 const loading = ref(false);
 const error = ref("");
 const user = ref<{
@@ -65,6 +74,18 @@ const request = async <T,>(path: string): Promise<T> => {
     );
   return response.json() as Promise<T>;
 };
+const primeOfflineData = async () => {
+  try {
+    await fetch("/api/v1/my-reservations", { credentials: "include" });
+  } catch {
+    // 通信断中はService Workerのキャッシュだけを利用する。
+  }
+};
+const loadSavedSearches = async () => {
+  savedSearches.value = (
+    await request<{ items: SavedSearch[] }>("/api/v1/saved-searches")
+  ).items;
+};
 const login = async () => {
   loginError.value = "";
   try {
@@ -96,6 +117,8 @@ const login = async () => {
     activeView.value = "apps";
     loginPassword.value = "";
     await load();
+    await loadSavedSearches();
+    await primeOfflineData();
     const requestedAsset = new URLSearchParams(window.location.search)
       .get("asset")
       ?.toUpperCase();
@@ -114,6 +137,9 @@ const logout = async () => {
     method: "POST",
     credentials: "include",
   });
+  navigator.serviceWorker?.controller?.postMessage({
+    type: "CLEAR_PRIVATE_CACHE",
+  });
   user.value = null;
   activeView.value = "apps";
   assets.value = [];
@@ -124,13 +150,64 @@ const load = async () => {
   error.value = "";
   try {
     const page = await request<AssetPage>(
-      `/api/v1/assets?query=${encodeURIComponent(query.value)}`,
+      `/api/v1/assets?query=${encodeURIComponent(query.value)}&status=${encodeURIComponent(assetStatus.value)}`,
     );
     assets.value = page.items;
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : "通信エラーです。";
   } finally {
     loading.value = false;
+  }
+};
+const saveSearch = async () => {
+  const name = window.prompt("保存する検索条件の名前を入力してください。");
+  if (!name) return;
+  try {
+    const response = await fetch("/api/v1/saved-searches", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "include",
+      body: JSON.stringify({
+        name,
+        filters: { query: query.value, status: assetStatus.value },
+      }),
+    });
+    if (!response.ok) throw new Error("検索条件を保存できませんでした。");
+    await loadSavedSearches();
+  } catch (cause) {
+    error.value =
+      cause instanceof Error
+        ? cause.message
+        : "検索条件を保存できませんでした。";
+  }
+};
+const applySavedSearch = async (id: number | null) => {
+  const item = savedSearches.value.find((search) => search.id === id);
+  if (!item) return;
+  query.value = item.filters.query;
+  assetStatus.value = item.filters.status;
+  await load();
+};
+const onSavedSearchChange = async (event: Event) => {
+  const value = Number((event.target as HTMLSelectElement).value);
+  selectedSavedSearchId.value = value || null;
+  await applySavedSearch(selectedSavedSearchId.value);
+};
+const deleteSavedSearch = async (id: number) => {
+  if (!window.confirm("この保存検索を削除しますか？")) return;
+  try {
+    const response = await fetch(`/api/v1/saved-searches/${id}`, {
+      method: "DELETE",
+      credentials: "include",
+    });
+    if (!response.ok) throw new Error("保存検索を削除できませんでした。");
+    await loadSavedSearches();
+    selectedSavedSearchId.value = null;
+  } catch (cause) {
+    error.value =
+      cause instanceof Error
+        ? cause.message
+        : "保存検索を削除できませんでした。";
   }
 };
 const showAsset = (assetCode: string) => {
@@ -167,6 +244,8 @@ onMounted(async () => {
       }>("/api/v1/auth/me")
     ).user;
     await load();
+    await loadSavedSearches();
+    await primeOfflineData();
     const assetCode = new URLSearchParams(window.location.search)
       .get("asset")
       ?.toUpperCase();
@@ -269,8 +348,42 @@ onMounted(async () => {
                 v-model="query"
                 type="search"
                 placeholder="機材ID・名称・メーカー・型番で検索"
-              /><button type="submit">検索</button>
+              /><select v-model="assetStatus" aria-label="機材状態で絞り込み">
+                <option value="">すべての状態</option>
+                <option value="available">利用可能</option>
+                <option value="checked_out">持出中</option>
+                <option value="maintenance">修理・点検中</option>
+                <option value="damaged">破損</option>
+                <option value="lost">紛失</option></select
+              ><button type="submit">検索</button>
             </form>
+            <div class="saved-searches">
+              <select
+                v-model="selectedSavedSearchId"
+                aria-label="保存検索を選択"
+                @change="onSavedSearchChange"
+              >
+                <option value="">保存検索を呼び出す</option>
+                <option
+                  v-for="item in savedSearches"
+                  :key="item.id"
+                  :value="item.id"
+                >
+                  {{ item.name }}
+                </option>
+              </select>
+              <button type="button" :disabled="!online" @click="saveSearch">
+                条件を保存
+              </button>
+              <button
+                v-if="selectedSavedSearchId"
+                type="button"
+                :disabled="!online"
+                @click="deleteSavedSearch(selectedSavedSearchId)"
+              >
+                削除
+              </button>
+            </div>
           </div>
           <div class="selection-actions">
             <span>{{ selectedAssetIds.length }}件選択中</span
@@ -347,6 +460,11 @@ onMounted(async () => {
           :roles="user.roles"
         />
         <AdminPanel v-if="activeView === 'admin'" :online="online" />
+        <ReportsPanel
+          v-if="activeView === 'reports'"
+          :online="online"
+          :roles="user.roles"
+        />
       </section>
     </div>
     <QrScanner

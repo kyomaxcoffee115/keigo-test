@@ -496,6 +496,23 @@ p {
   display: flex;
   gap: 8px;
 }
+.panel-head form select,
+.saved-searches select {
+  border: 1px solid #3b4351;
+  border-radius: 9px;
+  padding: 9px 10px;
+  color: #f3f4f6;
+  background: #090b0f;
+}
+.saved-searches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 9px;
+}
+.saved-searches button {
+  font-size: 0.78rem;
+}
 .panel-head input {
   width: min(380px, 46vw);
   border: 1px solid #3b4351;
@@ -1251,6 +1268,29 @@ p {
   padding: 11px 0;
   border-bottom: 1px solid #272d37;
 }
+.reports-view {
+  margin-top: 34px;
+}
+.report-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 16px;
+}
+.report-wide {
+  grid-column: 1 / -1;
+}
+.report-row {
+  display: grid;
+  gap: 4px;
+  padding: 12px 0;
+  border-bottom: 1px solid #272d37;
+}
+.report-row small,
+.report-row span {
+  color: #9ca3af;
+  font-size: 0.8rem;
+}
 @media (max-width: 700px) {
   .workspace-shell {
     display: block;
@@ -1303,6 +1343,9 @@ p {
   .panel-head form {
     width: 100%;
   }
+  .saved-searches {
+    width: 100%;
+  }
   .hero button,
   .panel-head button {
     flex: 1;
@@ -1353,8 +1396,12 @@ p {
   }
   .operations-layout,
   .search-results,
-  .admin-layout {
+  .admin-layout,
+  .report-grid {
     grid-template-columns: 1fr;
+  }
+  .report-wide {
+    grid-column: auto;
   }
   .global-search form {
     flex-direction: column;

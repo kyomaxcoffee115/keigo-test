@@ -226,6 +226,52 @@ describe("assets API", () => {
     ).toMatchObject({ status: "suspended" });
   });
 
+  it("ログイン中の利用者は自分の直近予約だけを取得できる", async () => {
+    const userId = Number(
+      (
+        database
+          .prepare("SELECT id FROM users WHERE user_id = 'manager'")
+          .get() as { id: number }
+      ).id,
+    );
+    const project = database
+      .prepare(
+        "INSERT INTO projects (project_code, name, starts_at, ends_at) VALUES ('PJ-OFFLINE', 'オフライン確認案件', '2099-01-01T00:00:00.000Z', '2099-01-03T00:00:00.000Z')",
+      )
+      .run();
+    database
+      .prepare(
+        "INSERT INTO reservations (project_id, requester_user_id, destination, starts_at, ends_at, status) VALUES (?, ?, '東京ロケ', '2099-01-01T00:00:00.000Z', '2099-01-02T00:00:00.000Z', 'reserved')",
+      )
+      .run(project.lastInsertRowid, userId);
+    const response = await request("/api/v1/my-reservations");
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      items: [{ project_code: "PJ-OFFLINE", destination: "東京ロケ" }],
+    });
+  });
+
+  it("利用者は自分の機材検索条件を保存して削除できる", async () => {
+    const created = await request("/api/v1/saved-searches", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "修理中機材",
+        filters: { query: "ARRI", status: "maintenance" },
+      }),
+    });
+    expect(created.status).toBe(201);
+    const saved = (await created.json()) as { id: number };
+    const listed = await request("/api/v1/saved-searches");
+    expect(await listed.json()).toMatchObject({
+      items: [{ id: saved.id, name: "修理中機材" }],
+    });
+    const removed = await request(`/api/v1/saved-searches/${saved.id}`, {
+      method: "DELETE",
+    });
+    expect(removed.status).toBe(204);
+  });
+
   it("機材IDを発行し、数量なしで個体を登録する", async () => {
     const response = await request("/api/v1/assets", {
       method: "POST",

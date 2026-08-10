@@ -226,6 +226,102 @@ export const createApp = (database: AppDatabase) => {
   app.get("/api/v1/auth/me", (context) =>
     context.json({ user: requireUser(database, context.req.header("Cookie")) }),
   );
+  app.get("/api/v1/my-reservations", (context) => {
+    const user = requireUser(database, context.req.header("Cookie"));
+    const items = database
+      .prepare(
+        `SELECT r.id, p.project_code, p.name AS project_name, r.destination, r.starts_at, r.ends_at, r.status,
+        GROUP_CONCAT(a.asset_code) AS asset_codes
+        FROM reservations r JOIN projects p ON p.id = r.project_id
+        LEFT JOIN reservation_assets ra ON ra.reservation_id = r.id LEFT JOIN assets a ON a.id = ra.asset_id
+        WHERE r.requester_user_id = ? AND r.status IN ('reserved', 'checked_out', 'overdue')
+        GROUP BY r.id ORDER BY r.starts_at LIMIT 30`,
+      )
+      .all(user.id);
+    return context.json({ items });
+  });
+  app.get("/api/v1/saved-searches", (context) => {
+    const user = requireUser(database, context.req.header("Cookie"));
+    const items = database
+      .prepare(
+        "SELECT id, name, filters_json, created_at, updated_at FROM saved_searches WHERE user_id = ? ORDER BY name COLLATE NOCASE",
+      )
+      .all(user.id)
+      .map((row: Record<string, unknown>) => ({
+        ...row,
+        filters: JSON.parse(String(row.filters_json)) as Record<string, string>,
+      }));
+    return context.json({ items });
+  });
+  app.post("/api/v1/saved-searches", async (context) => {
+    const user = requireUser(database, context.req.header("Cookie"));
+    const body = await jsonBody(context.req);
+    const name = stringValue(body, "name", 1, 100);
+    const filters = body.filters;
+    if (!filters || typeof filters !== "object" || Array.isArray(filters))
+      throw new ApiError(
+        400,
+        "VALIDATION_ERROR",
+        "検索条件を指定してください。",
+      );
+    const source = filters as Record<string, unknown>;
+    const query = typeof source.query === "string" ? source.query.trim() : "";
+    const status = typeof source.status === "string" ? source.status : "";
+    if (query.length > 100)
+      throw new ApiError(400, "VALIDATION_ERROR", "検索語が長すぎます。");
+    if (
+      status &&
+      ![
+        "available",
+        "checked_out",
+        "maintenance",
+        "damaged",
+        "lost",
+        "retired",
+        "disposed",
+      ].includes(status)
+    )
+      throw new ApiError(
+        400,
+        "VALIDATION_ERROR",
+        "状態の検索条件が正しくありません。",
+      );
+    const result = database
+      .prepare(
+        "INSERT INTO saved_searches (user_id, name, filters_json) VALUES (?, ?, ?)",
+      )
+      .run(user.id, name, JSON.stringify({ query, status }));
+    const item = {
+      id: Number(result.lastInsertRowid),
+      name,
+      filters: { query, status },
+    };
+    audit(
+      database,
+      user.id,
+      "create_saved_search",
+      "saved_search",
+      item.id,
+      undefined,
+      item,
+    );
+    return context.json(item, 201);
+  });
+  app.delete("/api/v1/saved-searches/:searchId", (context) => {
+    const user = requireUser(database, context.req.header("Cookie"));
+    const id = positiveId(context.req.param("searchId"), "保存検索ID");
+    const result = database
+      .prepare("DELETE FROM saved_searches WHERE id = ? AND user_id = ?")
+      .run(id, user.id);
+    if (result.changes !== 1)
+      throw new ApiError(
+        404,
+        "SAVED_SEARCH_NOT_FOUND",
+        "保存検索が見つかりません。",
+      );
+    audit(database, user.id, "delete_saved_search", "saved_search", id);
+    return context.body(null, 204);
+  });
 
   app.get("/api/v1/admin/users", (context) => {
     requireAnyRole(database, context.req.header("Cookie"), ["admin"]);

@@ -7,7 +7,8 @@ export type AppId =
   | "procurement"
   | "maintenance"
   | "operations"
-  | "admin";
+  | "admin"
+  | "reports";
 
 export interface CatalogApp {
   id: AppId | string;
@@ -74,7 +75,8 @@ export const catalogApps: CatalogApp[] = [
     icon: "📊",
     name: "レポート",
     description: "CSV、監査、集計、バックアップ",
-    status: "planned",
+    status: "available",
+    roles: ["admin", "asset_manager", "purchaser_approver", "auditor"],
   },
   {
     id: "admin",

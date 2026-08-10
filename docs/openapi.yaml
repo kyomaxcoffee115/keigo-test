@@ -413,6 +413,42 @@ paths:
     get:
       summary: 監査ログをページングして取得する
       responses: { "200": { description: 監査ログ一覧 } }
+  /reports/budgets:
+    get:
+      {
+        summary: 予算の予約額・使用額・残額を集計する,
+        responses: { "200": { description: 予算集計 } },
+      }
+  /reports/maintenance-costs:
+    get:
+      {
+        summary: 修理先ごとの保守費を集計する,
+        responses: { "200": { description: 保守費集計 } },
+      }
+  /reports/stocktakes:
+    get:
+      {
+        summary: 棚卸の確認数・未解消差異を集計する,
+        responses: { "200": { description: 棚卸集計 } },
+      }
+  /reports/budgets.csv:
+    get:
+      {
+        summary: 予算集計CSVを出力する,
+        responses: { "200": { description: 予算CSV } },
+      }
+  /reports/maintenance-costs.csv:
+    get:
+      {
+        summary: 保守費集計CSVを出力する,
+        responses: { "200": { description: 保守費CSV } },
+      }
+  /reports/stocktakes.csv:
+    get:
+      {
+        summary: 棚卸集計CSVを出力する,
+        responses: { "200": { description: 棚卸CSV } },
+      }
   /admin/users/{userId}:
     patch:
       summary: 管理者がユーザーを有効化または停止する
@@ -421,6 +457,25 @@ paths:
           "200": { description: 更新済みユーザー状態 },
           "409": { $ref: "#/components/responses/Error" },
         }
+  /my-reservations:
+    get:
+      summary: ログイン中の利用者の直近予約を取得する
+      responses: { "200": { description: 自分の予約一覧 } }
+  /saved-searches:
+    get:
+      {
+        summary: 自分の保存検索一覧を取得する,
+        responses: { "200": { description: 保存検索一覧 } },
+      }
+    post:
+      {
+        summary: 現在の機材検索条件を保存する,
+        responses: { "201": { description: 作成済み保存検索 } },
+      }
+  /saved-searches/{searchId}:
+    delete:
+      summary: 自分の保存検索を削除する
+      responses: { "204": { description: 削除済み保存検索 } }
 components:
   parameters:
     AssetId:

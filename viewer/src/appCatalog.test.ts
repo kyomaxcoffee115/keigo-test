@@ -16,12 +16,9 @@ describe("アプリ一覧", () => {
       "procurement",
       "maintenance",
       "operations",
+      "reports",
       "admin",
     ]);
-    expect(
-      catalogApps.some(
-        (app) => app.id === "reports" && app.status === "planned",
-      ),
-    ).toBe(true);
+    expect(catalogApps.every((app) => app.status === "available")).toBe(true);
   });
 });

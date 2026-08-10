@@ -84,5 +84,12 @@ describe("operations API", () => {
     expect(csv.status).toBe(200);
     expect(csv.headers.get("Content-Type")).toContain("text/csv");
     expect(await csv.text()).toContain("CG-000001");
+
+    const maintenanceReport = await request(
+      "/api/v1/reports/maintenance-costs",
+    );
+    expect(maintenanceReport.status).toBe(200);
+    const stocktakeReport = await request("/api/v1/reports/stocktakes");
+    expect(stocktakeReport.status).toBe(200);
   });
 });

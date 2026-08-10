@@ -28,6 +28,7 @@ const emit = defineEmits<{ close: [] }>();
 const asset = ref<AssetDetail | null>(null);
 const qrImage = ref("");
 const error = ref("");
+const offline = ref(!navigator.onLine);
 onMounted(async () => {
   try {
     asset.value = await apiRequest<AssetDetail>(
@@ -60,6 +61,9 @@ onMounted(async () => {
         <button @click="emit('close')">閉じる</button>
       </div>
       <p v-if="error" class="notice notice--error">{{ error }}</p>
+      <p v-if="offline" class="notice">
+        オフラインキャッシュを表示中です。更新操作はできません。
+      </p>
       <div v-if="asset" class="detail-grid">
         <div>
           <span class="status" :class="`status--${asset.status}`">{{

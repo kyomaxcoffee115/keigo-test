@@ -10,7 +10,7 @@
 
 ```text
 users ─< user_roles >─ roles
-users ─< sessions / login_attempts / audit_logs
+users ─< sessions / login_attempts / audit_logs / saved_searches
 categories ─< classification_rules ─< assets
 locations ─< locations
 assets ─< asset_relations >─ assets
@@ -25,17 +25,17 @@ suppliers ─< purchase_requests / purchase_orders
 
 ## 3. テーブル
 
-| 領域       | テーブル                                                                                                                                  | 役割                                   |
-| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
-| 共通       | `schema_migrations`, `idempotency_records`                                                                                                | マイグレーションと状態変更の重複防止   |
-| 認証       | `users`, `roles`, `user_roles`, `sessions`, `login_attempts`                                                                              | 認証、複数ロール、セッション、試行制限 |
-| 機材       | `assets`, `asset_relations`, `categories`, `classification_rules`                                                                         | 個体、親子、分類                       |
-| 場所・履歴 | `locations`, `asset_movements`, `label_print_logs`, `audit_logs`                                                                          | 場所、変更不能な業務履歴               |
-| 貸出       | `projects`, `reservations`, `reservation_assets`, `checkout_inspections`, `return_inspections`                                            | 案件、予約、持出・返却確認             |
-| 棚卸       | `stocktakes`, `stocktake_expected_assets`, `stocktake_scans`, `discrepancies`                                                             | 場所棚卸と差異解消                     |
-| 購買       | `departments`, `budgets`, `budget_ledger`, `suppliers`, `purchase_requests`, `planned_assets`, `approvals`, `purchase_orders`, `receipts` | 予算から個体入荷まで                   |
-| 保守       | `maintenance_records`, `incidents`                                                                                                        | 点検、修理、破損、紛失                 |
-| 通知       | `notifications`, `notification_settings`                                                                                                  | アプリ内通知と重複抑止                 |
+| 領域       | テーブル                                                                                                                                  | 役割                                                   |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| 共通       | `schema_migrations`, `idempotency_records`, `saved_searches`                                                                              | マイグレーション、状態変更の重複防止、利用者別検索条件 |
+| 認証       | `users`, `roles`, `user_roles`, `sessions`, `login_attempts`                                                                              | 認証、複数ロール、セッション、試行制限                 |
+| 機材       | `assets`, `asset_relations`, `categories`, `classification_rules`                                                                         | 個体、親子、分類                                       |
+| 場所・履歴 | `locations`, `asset_movements`, `label_print_logs`, `audit_logs`                                                                          | 場所、変更不能な業務履歴                               |
+| 貸出       | `projects`, `reservations`, `reservation_assets`, `checkout_inspections`, `return_inspections`                                            | 案件、予約、持出・返却確認                             |
+| 棚卸       | `stocktakes`, `stocktake_expected_assets`, `stocktake_scans`, `discrepancies`                                                             | 場所棚卸と差異解消                                     |
+| 購買       | `departments`, `budgets`, `budget_ledger`, `suppliers`, `purchase_requests`, `planned_assets`, `approvals`, `purchase_orders`, `receipts` | 予算から個体入荷まで                                   |
+| 保守       | `maintenance_records`, `incidents`                                                                                                        | 点検、修理、破損、紛失                                 |
+| 通知       | `notifications`, `notification_settings`                                                                                                  | アプリ内通知と重複抑止                                 |
 
 ## 4. 必須制約
 

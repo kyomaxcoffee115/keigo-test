@@ -51,9 +51,20 @@ interface SearchResult {
     location_type: string;
   }>;
 }
+interface MyReservation {
+  id: number;
+  project_code: string;
+  project_name: string;
+  destination: string;
+  starts_at: string;
+  ends_at: string;
+  status: string;
+  asset_codes: string | null;
+}
 
 const dashboard = ref<Dashboard | null>(null);
 const notifications = ref<Notification[]>([]);
+const myReservations = ref<MyReservation[]>([]);
 const searchTerm = ref("");
 const searchResult = ref<SearchResult | null>(null);
 const error = ref("");
@@ -102,12 +113,14 @@ const run = async (operation: () => Promise<void>) => {
   }
 };
 const load = async () => {
-  const [dashboardData, notificationPage] = await Promise.all([
+  const [dashboardData, notificationPage, reservationPage] = await Promise.all([
     apiRequest<Dashboard>("/api/v1/dashboard"),
     apiRequest<{ items: Notification[] }>("/api/v1/notifications"),
+    apiRequest<{ items: MyReservation[] }>("/api/v1/my-reservations"),
   ]);
   dashboard.value = dashboardData;
   notifications.value = notificationPage.items;
+  myReservations.value = reservationPage.items;
 };
 const markRead = (item: Notification) =>
   run(async () => {
@@ -233,6 +246,19 @@ onMounted(() => run(load));
           <strong>{{ item.project_name }}</strong
           ><span>{{ item.destination }} · {{ item.ends_at.slice(0, 10) }}</span>
         </div>
+        <span class="eyebrow">MY SCHEDULE</span>
+        <h2>自分の直近予定</h2>
+        <div v-for="item in myReservations" :key="item.id" class="budget-watch">
+          <strong>{{ item.project_code }} {{ item.project_name }}</strong>
+          <span
+            >{{ item.destination }} · {{ item.starts_at.slice(0, 10) }}〜{{
+              item.ends_at.slice(0, 10)
+            }}</span
+          >
+        </div>
+        <p v-if="myReservations.length === 0" class="message">
+          直近の予定はありません。
+        </p>
       </article>
     </div>
     <article class="panel global-search">

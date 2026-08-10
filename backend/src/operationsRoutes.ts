@@ -21,6 +21,48 @@ const count = (
   sql: string,
   ...values: Array<string | number | null>
 ) => Number((database.prepare(sql).get(...values) as { count: number }).count);
+const reportRows = (database: AppDatabase) => ({
+  budgets: database
+    .prepare(
+      `SELECT b.id, b.fiscal_year, d.name AS department_name, b.name, b.amount,
+      COALESCE(SUM(CASE WHEN bl.entry_type = 'reserve' THEN bl.amount WHEN bl.entry_type = 'release' THEN -bl.amount ELSE 0 END), 0) AS reserved_amount,
+      COALESCE(SUM(CASE WHEN bl.entry_type = 'spend' THEN bl.amount ELSE 0 END), 0) AS spent_amount,
+      b.amount - COALESCE(SUM(CASE WHEN bl.entry_type = 'reserve' THEN bl.amount WHEN bl.entry_type = 'release' THEN -bl.amount ELSE 0 END), 0) - COALESCE(SUM(CASE WHEN bl.entry_type = 'spend' THEN bl.amount ELSE 0 END), 0) AS remaining_amount
+      FROM budgets b LEFT JOIN departments d ON d.id = b.department_id LEFT JOIN budget_ledger bl ON bl.budget_id = b.id GROUP BY b.id ORDER BY b.fiscal_year DESC, b.id DESC`,
+    )
+    .all(),
+  maintenance: database
+    .prepare(
+      `SELECT COALESCE(NULLIF(mr.vendor_name, ''), '未設定') AS vendor_name, COUNT(*) AS record_count,
+      COALESCE(SUM(mr.estimated_cost), 0) AS estimated_cost, COALESCE(SUM(mr.actual_cost), 0) AS actual_cost,
+      SUM(CASE WHEN mr.status IN ('open', 'in_progress') THEN 1 ELSE 0 END) AS active_count
+      FROM maintenance_records mr GROUP BY COALESCE(NULLIF(mr.vendor_name, ''), '未設定') ORDER BY actual_cost DESC, estimated_cost DESC`,
+    )
+    .all(),
+  stocktakes: database
+    .prepare(
+      `SELECT s.id, l.name AS location_name, s.status, s.baseline_at, s.completed_at,
+      (SELECT COUNT(*) FROM stocktake_expected_assets e WHERE e.stocktake_id = s.id) AS expected_count,
+      (SELECT COUNT(*) FROM stocktake_scans sc WHERE sc.stocktake_id = s.id AND sc.result_type = 'confirmed') AS confirmed_count,
+      (SELECT COUNT(*) FROM discrepancies d WHERE d.stocktake_id = s.id AND d.resolved_at IS NULL) AS unresolved_discrepancy_count
+      FROM stocktakes s JOIN locations l ON l.id = s.location_id ORDER BY s.created_at DESC LIMIT 200`,
+    )
+    .all(),
+});
+const csvResponse = (
+  context: {
+    header: (name: string, value: string) => void;
+    body: (data: string) => Response;
+  },
+  filename: string,
+  headers: string[],
+  rows: Array<Record<string, unknown>>,
+) => {
+  const csv = `\uFEFF${[headers, ...rows.map((row) => headers.map((header) => csvValue(row[header])))].map((line) => line.join(",")).join("\r\n")}\r\n`;
+  context.header("Content-Type", "text/csv; charset=utf-8");
+  context.header("Content-Disposition", `attachment; filename=\"${filename}\"`);
+  return context.body(csv);
+};
 
 export const registerOperationsRoutes = (app: Hono, database: AppDatabase) => {
   app.get("/api/v1/dashboard", (context) => {
@@ -212,13 +254,101 @@ export const registerOperationsRoutes = (app: Hono, database: AppDatabase) => {
       "保険期限",
       "次回点検日",
     ];
-    const csv = `\uFEFF${[headers, ...rows.map((row) => headers.map((header) => csvValue(row[header])))].map((line) => line.join(",")).join("\r\n")}\r\n`;
-    context.header("Content-Type", "text/csv; charset=utf-8");
-    context.header(
-      "Content-Disposition",
-      'attachment; filename="cinegu-assets.csv"',
+    return csvResponse(context, "cinegu-assets.csv", headers, rows);
+  });
+
+  app.get("/api/v1/reports/budgets", (context) => {
+    requireAnyRole(database, context.req.header("Cookie"), [
+      "admin",
+      "purchaser_approver",
+      "auditor",
+    ]);
+    return context.json({ items: reportRows(database).budgets });
+  });
+  app.get("/api/v1/reports/maintenance-costs", (context) => {
+    requireAnyRole(database, context.req.header("Cookie"), [
+      "admin",
+      "asset_manager",
+      "auditor",
+    ]);
+    return context.json({ items: reportRows(database).maintenance });
+  });
+  app.get("/api/v1/reports/stocktakes", (context) => {
+    requireAnyRole(database, context.req.header("Cookie"), [
+      "admin",
+      "asset_manager",
+      "auditor",
+    ]);
+    return context.json({ items: reportRows(database).stocktakes });
+  });
+  app.get("/api/v1/reports/budgets.csv", (context) => {
+    requireAnyRole(database, context.req.header("Cookie"), [
+      "admin",
+      "purchaser_approver",
+      "auditor",
+    ]);
+    const rows = reportRows(database).budgets as Array<Record<string, unknown>>;
+    return csvResponse(
+      context,
+      "cinegu-budgets.csv",
+      [
+        "fiscal_year",
+        "department_name",
+        "name",
+        "amount",
+        "reserved_amount",
+        "spent_amount",
+        "remaining_amount",
+      ],
+      rows,
     );
-    return context.body(csv);
+  });
+  app.get("/api/v1/reports/maintenance-costs.csv", (context) => {
+    requireAnyRole(database, context.req.header("Cookie"), [
+      "admin",
+      "asset_manager",
+      "auditor",
+    ]);
+    const rows = reportRows(database).maintenance as Array<
+      Record<string, unknown>
+    >;
+    return csvResponse(
+      context,
+      "cinegu-maintenance-costs.csv",
+      [
+        "vendor_name",
+        "record_count",
+        "estimated_cost",
+        "actual_cost",
+        "active_count",
+      ],
+      rows,
+    );
+  });
+  app.get("/api/v1/reports/stocktakes.csv", (context) => {
+    requireAnyRole(database, context.req.header("Cookie"), [
+      "admin",
+      "asset_manager",
+      "auditor",
+    ]);
+    const rows = reportRows(database).stocktakes as Array<
+      Record<string, unknown>
+    >;
+    return csvResponse(
+      context,
+      "cinegu-stocktakes.csv",
+      [
+        "id",
+        "location_name",
+        "status",
+        "baseline_at",
+        "completed_at",
+        "expected_count",
+        "confirmed_count",
+        "unresolved_discrepancy_count",
+      ],
+      rows,
+    );
   });
 
   app.get("/api/v1/reports/audit-logs", (context) => {
