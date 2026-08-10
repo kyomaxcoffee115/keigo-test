@@ -29,6 +29,59 @@ paths:
       responses:
         "200": { $ref: "#/components/responses/CurrentUser" }
         "401": { $ref: "#/components/responses/Error" }
+  /auth/profile:
+    patch:
+      summary: 本人が表示名を変更する
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [display_name]
+              properties:
+                display_name: { type: string, minLength: 1, maxLength: 50 }
+      responses:
+        "200": { $ref: "#/components/responses/CurrentUser" }
+        "401": { $ref: "#/components/responses/Error" }
+  /auth/password:
+    post:
+      summary: 本人がパスワードを変更し全セッションを失効する
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [current_password, new_password]
+              properties:
+                current_password:
+                  { type: string, minLength: 12, maxLength: 128 }
+                new_password: { type: string, minLength: 12, maxLength: 128 }
+      responses:
+        "204": { description: 変更完了 }
+        "401": { $ref: "#/components/responses/Error" }
+  /auth/access-requests:
+    get:
+      summary: 本人の権限変更申請履歴を取得する
+      responses:
+        "200": { description: 申請一覧 }
+    post:
+      summary: ロールまたは権限の変更希望を申請する
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [request_type, requested_value, reason]
+              properties:
+                request_type: { type: string, enum: [role, permission] }
+                requested_value: { type: string, minLength: 2, maxLength: 100 }
+                reason: { type: string, minLength: 1, maxLength: 500 }
+      responses:
+        "201": { description: 申請作成 }
+        "409": { $ref: "#/components/responses/Error" }
   /admin/users:
     get:
       summary: 管理者がユーザー一覧を取得する
@@ -71,6 +124,29 @@ paths:
         - name: query
           in: query
           schema: { type: string, maxLength: 100 }
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [available, checked_out, maintenance, damaged, lost]
+        - name: category_id
+          in: query
+          schema: { type: integer, minimum: 1 }
+        - name: sort
+          in: query
+          schema:
+            type: string
+            default: asset_code_asc
+            enum:
+              [
+                asset_code_asc,
+                asset_code_desc,
+                name_asc,
+                name_desc,
+                category_asc,
+                location_asc,
+                status_asc,
+              ]
       responses:
         "200":
           description: 機材一覧
@@ -205,6 +281,17 @@ paths:
             "409": { $ref: "#/components/responses/Error" },
           },
       }
+  /reservations/{reservationId}/assets:
+    get:
+      summary: 予約内の個体別持出・返却状況を取得する
+      parameters:
+        - name: reservationId
+          in: path
+          required: true
+          schema: { type: integer, minimum: 1 }
+      responses:
+        "200": { description: 予約機材一覧 }
+        "404": { $ref: "#/components/responses/Error" }
   /reservations/{reservationId}/cancel:
     post:
       summary: 予約開始前に理由付きで予約を取り消す
@@ -219,7 +306,7 @@ paths:
         "409": { $ref: "#/components/responses/Error" }
   /checkouts:
     post:
-      summary: QR確認済みの予約機材を持出確定する
+      summary: QR確認済みの予約機材を個体単位で持出確定する
       parameters:
         - { $ref: "#/components/parameters/IdempotencyKey" }
       responses:
@@ -272,11 +359,19 @@ paths:
           "409": { $ref: "#/components/responses/Error" },
         }
   /departments:
-    get: { summary: 部門一覧, responses: { "200": { description: 部門一覧 } } }
+    get:
+      {
+        summary: 本部・部門・チーム階層一覧,
+        responses: { "200": { description: 組織一覧 } },
+      }
     post:
       {
-        summary: 部門を作成する,
-        responses: { "201": { description: 作成済み部門 } },
+        summary: 管理者が本部・部門・チームを作成する,
+        responses:
+          {
+            "201": { description: 作成済み組織 },
+            "403": { $ref: "#/components/responses/Error" },
+          },
       }
   /budgets:
     get:
@@ -286,7 +381,7 @@ paths:
       }
     post:
       {
-        summary: 年度・部門・案件別予算を作成する,
+        summary: 比較グループ・費目・任意パラメータ付き年度予算を作成する,
         responses: { "201": { description: 作成済み予算 } },
       }
   /suppliers:
@@ -294,8 +389,12 @@ paths:
       { summary: 仕入先一覧, responses: { "200": { description: 仕入先一覧 } } }
     post:
       {
-        summary: 仕入先を作成する,
-        responses: { "201": { description: 作成済み仕入先 } },
+        summary: 連絡先情報を含む仕入先を作成する,
+        responses:
+          {
+            "201": { description: 作成済み仕入先 },
+            "409": { $ref: "#/components/responses/Error" },
+          },
       }
   /purchase-requests:
     get:
@@ -379,7 +478,7 @@ paths:
   /dashboard:
     get:
       {
-        summary: 期限超過、棚卸差異、保守、事故、予算、未読通知を集約する,
+        summary: 全社指標、機材状態、予約推移、期限、棚卸、保守、事故、予算、通知を集約する,
         responses: { "200": { description: 運用ダッシュボード } },
       }
   /notifications:
@@ -412,6 +511,19 @@ paths:
   /reports/audit-logs:
     get:
       summary: 監査ログをページングして取得する
+      parameters:
+        - name: actor_user_id
+          in: query
+          schema: { type: integer, minimum: 1 }
+        - name: action
+          in: query
+          schema: { type: string, maxLength: 100 }
+        - name: from
+          in: query
+          schema: { type: string, format: date-time }
+        - name: to
+          in: query
+          schema: { type: string, format: date-time }
       responses: { "200": { description: 監査ログ一覧 } }
   /reports/budgets:
     get:
@@ -457,6 +569,23 @@ paths:
           "200": { description: 更新済みユーザー状態 },
           "409": { $ref: "#/components/responses/Error" },
         }
+  /admin/users/{userId}/departments:
+    patch:
+      summary: 管理者がユーザーの複数所属と主所属を設定する
+      responses:
+        "200": { description: 更新済み所属 }
+        "403": { $ref: "#/components/responses/Error" }
+  /admin/access-requests:
+    get:
+      summary: 管理者がロール・権限変更希望を取得する
+      responses:
+        "200": { description: 変更希望一覧 }
+  /admin/access-requests/{requestId}/decision:
+    post:
+      summary: 管理者が変更希望を承認または却下する
+      responses:
+        "200": { description: 審査済み変更希望 }
+        "409": { $ref: "#/components/responses/Error" }
   /my-reservations:
     get:
       summary: ログイン中の利用者の直近予約を取得する
@@ -507,32 +636,34 @@ components:
     CreateUserInput:
       type: object
       additionalProperties: false
-      required: [user_id, display_name, password, roles]
+      required: [user_id, display_name, password, role]
       properties:
         user_id: { type: string, minLength: 3, maxLength: 50 }
         display_name: { type: string, minLength: 1, maxLength: 50 }
         password: { type: string, minLength: 12, maxLength: 128 }
-        roles:
-          type: array
-          minItems: 1
-          items:
-            {
-              type: string,
-              enum: [admin, asset_manager, purchaser_approver, user, auditor],
-            }
-        avatar_key:
-          {
-            type: string,
-            enum: [cat, dog, rabbit, fox, bear, penguin, chicken],
-          }
+        role:
+          type: string
+          enum: [admin, asset_manager, purchaser_approver, user, auditor]
     CurrentUser:
       type: object
-      required: [id, user_id, display_name, roles]
+      required: [id, user_id, display_name, roles, permissions, departments]
       properties:
         id: { type: integer }
         user_id: { type: string }
         display_name: { type: string }
         roles: { type: array, items: { type: string } }
+        permissions: { type: array, items: { type: string } }
+        departments:
+          type: array
+          items:
+            type: object
+            required: [id, department_code, name, unit_type, is_primary]
+            properties:
+              id: { type: integer }
+              department_code: { type: string }
+              name: { type: string }
+              unit_type: { type: string, enum: [division, department, team] }
+              is_primary: { type: boolean }
     Asset:
       type: object
       required: [id, asset_code, name, status, version, created_at]

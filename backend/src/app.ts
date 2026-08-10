@@ -9,6 +9,8 @@ import {
   logout,
   requireAnyRole,
   requireUser,
+  validatePassword,
+  verifyPassword,
   type RoleCode,
 } from "./auth.js";
 import type { AppDatabase } from "./database.js";
@@ -180,26 +182,14 @@ export const frontendOrigins = (configured = process.env.FRONTEND_ORIGIN) =>
     .map((origin) => origin.trim())
     .filter(Boolean);
 
-/**
- * Vite を LAN に公開してスマートフォンで確認するための開発時限定の送信元。
- * 本番環境では FRONTEND_ORIGIN で明示した送信元だけを受け付ける。
- */
-const isLocalDevelopmentOrigin = (origin: string) => {
-  if (process.env.NODE_ENV === "production") return false;
-  return /^http:\/\/(?:10(?:\.\d{1,3}){3}|192\.168(?:\.\d{1,3}){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2}):5173$/.test(
-    origin,
-  );
-};
-
 export const createApp = (database: AppDatabase) => {
   const app = new Hono();
   const allowedOrigins = frontendOrigins();
-  const isAllowedOrigin = (origin: string) =>
-    allowedOrigins.includes(origin) || isLocalDevelopmentOrigin(origin);
   app.use(
     "/api/*",
     cors({
-      origin: (origin) => (isAllowedOrigin(origin) ? origin : undefined),
+      origin: (origin) =>
+        allowedOrigins.includes(origin) ? origin : undefined,
       allowMethods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
       allowHeaders: ["Content-Type", "Idempotency-Key"],
       credentials: true,
@@ -209,7 +199,7 @@ export const createApp = (database: AppDatabase) => {
     if (
       ["POST", "PATCH", "DELETE"].includes(context.req.method) &&
       process.env.NODE_ENV !== "test" &&
-      !isAllowedOrigin(context.req.header("Origin") ?? "")
+      !allowedOrigins.includes(context.req.header("Origin") ?? "")
     ) {
       throw new ApiError(403, "INVALID_ORIGIN", "許可されていない送信元です。");
     }
@@ -238,6 +228,143 @@ export const createApp = (database: AppDatabase) => {
   app.get("/api/v1/auth/me", (context) =>
     context.json({ user: requireUser(database, context.req.header("Cookie")) }),
   );
+  app.patch("/api/v1/auth/profile", async (context) => {
+    const user = requireUser(database, context.req.header("Cookie"));
+    const body = await jsonBody(context.req);
+    const displayName = stringValue(body, "display_name", 1, 50);
+    const before = { display_name: user.display_name };
+    database
+      .prepare("UPDATE users SET display_name = ?, updated_at = ? WHERE id = ?")
+      .run(displayName, new Date().toISOString(), user.id);
+    audit(database, user.id, "update_own_profile", "user", user.id, before, {
+      display_name: displayName,
+    });
+    return context.json({
+      user: requireUser(database, context.req.header("Cookie")),
+    });
+  });
+  app.post("/api/v1/auth/password", async (context) => {
+    const user = requireUser(database, context.req.header("Cookie"));
+    const body = await jsonBody(context.req);
+    const currentPassword = stringValue(body, "current_password", 12, 128);
+    const newPassword = stringValue(body, "new_password", 12, 128);
+    validatePassword(newPassword);
+    if (currentPassword === newPassword)
+      throw new ApiError(
+        400,
+        "PASSWORD_UNCHANGED",
+        "現在とは異なるパスワードを指定してください。",
+      );
+    const credentials = database
+      .prepare("SELECT password_hash, password_salt FROM users WHERE id = ?")
+      .get(user.id) as Record<string, unknown>;
+    if (
+      !(await verifyPassword(
+        currentPassword,
+        String(credentials.password_salt),
+        String(credentials.password_hash),
+      ))
+    )
+      throw new ApiError(
+        401,
+        "CURRENT_PASSWORD_INCORRECT",
+        "現在のパスワードが正しくありません。",
+      );
+    const { hash, salt } = await hashPassword(newPassword);
+    const changedAt = new Date().toISOString();
+    database.exec("BEGIN IMMEDIATE");
+    try {
+      database
+        .prepare(
+          "UPDATE users SET password_hash = ?, password_salt = ?, updated_at = ? WHERE id = ?",
+        )
+        .run(hash, salt, changedAt, user.id);
+      database
+        .prepare(
+          "UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL",
+        )
+        .run(changedAt, user.id);
+      audit(database, user.id, "change_own_password", "user", user.id);
+      database.exec("COMMIT");
+    } catch (error) {
+      database.exec("ROLLBACK");
+      throw error;
+    }
+    context.header(
+      "Set-Cookie",
+      logout(database, context.req.header("Cookie")),
+    );
+    return context.body(null, 204);
+  });
+  app.get("/api/v1/auth/access-requests", (context) => {
+    const user = requireUser(database, context.req.header("Cookie"));
+    const items = database
+      .prepare(
+        `SELECT id, request_type, requested_value, reason, status, review_reason, created_at, reviewed_at
+         FROM access_requests WHERE requester_user_id = ? ORDER BY id DESC LIMIT 50`,
+      )
+      .all(user.id);
+    return context.json({ items });
+  });
+  app.post("/api/v1/auth/access-requests", async (context) => {
+    const user = requireUser(database, context.req.header("Cookie"));
+    const body = await jsonBody(context.req);
+    const requestType = stringValue(body, "request_type", 4, 20);
+    if (requestType !== "role" && requestType !== "permission")
+      throw new ApiError(
+        400,
+        "VALIDATION_ERROR",
+        "申請種別が正しくありません。",
+      );
+    const requestedValue = stringValue(body, "requested_value", 2, 100);
+    const reason = stringValue(body, "reason", 1, 500);
+    const targetExists =
+      requestType === "role"
+        ? database
+            .prepare("SELECT 1 FROM roles WHERE code = ?")
+            .get(requestedValue)
+        : database
+            .prepare("SELECT 1 FROM permissions WHERE code = ?")
+            .get(requestedValue);
+    if (!targetExists)
+      throw new ApiError(
+        400,
+        "ACCESS_REQUEST_TARGET_NOT_FOUND",
+        "指定したロールまたは権限が見つかりません。",
+      );
+    if (
+      database
+        .prepare(
+          "SELECT 1 FROM access_requests WHERE requester_user_id = ? AND request_type = ? AND requested_value = ? AND status = 'pending'",
+        )
+        .get(user.id, requestType, requestedValue)
+    )
+      throw new ApiError(
+        409,
+        "ACCESS_REQUEST_ALREADY_PENDING",
+        "同じ内容の申請がすでに審査待ちです。",
+      );
+    const result = database
+      .prepare(
+        "INSERT INTO access_requests (requester_user_id, request_type, requested_value, reason) VALUES (?, ?, ?, ?)",
+      )
+      .run(user.id, requestType, requestedValue, reason);
+    const item = database
+      .prepare(
+        "SELECT id, request_type, requested_value, reason, status, created_at FROM access_requests WHERE id = ?",
+      )
+      .get(result.lastInsertRowid);
+    audit(
+      database,
+      user.id,
+      "request_access_change",
+      "access_request",
+      Number(result.lastInsertRowid),
+      undefined,
+      item,
+    );
+    return context.json(item, 201);
+  });
   app.get("/api/v1/my-reservations", (context) => {
     const user = requireUser(database, context.req.header("Cookie"));
     const items = database
@@ -339,18 +466,28 @@ export const createApp = (database: AppDatabase) => {
     requireAnyRole(database, context.req.header("Cookie"), ["admin"]);
     const rows = database
       .prepare(
-        `SELECT u.id, u.user_id, u.display_name, u.status, u.avatar_key, u.last_login_at, u.created_at,
+        `SELECT u.id, u.user_id, u.display_name, u.status, u.last_login_at, u.created_at,
       GROUP_CONCAT(ur.role_code) AS role_codes FROM users u LEFT JOIN user_roles ur ON ur.user_id = u.id
       WHERE u.archived_at IS NULL GROUP BY u.id ORDER BY u.user_id COLLATE NOCASE`,
       )
       .all() as Array<Record<string, unknown>>;
     return context.json({
-      items: rows.map((row) => ({
-        ...row,
-        roles: String(row.role_codes ?? "")
-          .split(",")
-          .filter(Boolean),
-      })),
+      items: rows.map((row) => {
+        const userId = Number(row.id);
+        return {
+          ...row,
+          roles: String(row.role_codes ?? "")
+            .split(",")
+            .filter(Boolean),
+          departments: database
+            .prepare(
+              `SELECT d.id, d.department_code, d.name, d.unit_type, ud.is_primary
+               FROM user_departments ud JOIN departments d ON d.id = ud.department_id
+               WHERE ud.user_id = ? AND d.archived_at IS NULL ORDER BY ud.is_primary DESC, d.name`,
+            )
+            .all(userId),
+        };
+      }),
       page: 1,
       page_size: rows.length,
       total: rows.length,
@@ -371,7 +508,7 @@ export const createApp = (database: AppDatabase) => {
       );
     const displayName = stringValue(body, "display_name", 1, 50);
     const password = stringValue(body, "password", 12, 128);
-    const roleCodes = body.roles;
+    const roleCode = body.role;
     const validRoles: RoleCode[] = [
       "admin",
       "asset_manager",
@@ -380,46 +517,30 @@ export const createApp = (database: AppDatabase) => {
       "auditor",
     ];
     if (
-      !Array.isArray(roleCodes) ||
-      roleCodes.length === 0 ||
-      roleCodes.some(
-        (role) =>
-          typeof role !== "string" || !validRoles.includes(role as RoleCode),
-      )
+      typeof roleCode !== "string" ||
+      !validRoles.includes(roleCode as RoleCode)
     )
       throw new ApiError(
         400,
         "VALIDATION_ERROR",
-        "少なくとも1つの有効なロールを指定してください。",
-      );
-    const avatarKey = optionalString(body, "avatar_key", 20) ?? "cat";
-    if (
-      !["cat", "dog", "rabbit", "fox", "bear", "penguin", "chicken"].includes(
-        avatarKey,
-      )
-    )
-      throw new ApiError(
-        400,
-        "VALIDATION_ERROR",
-        "動物アイコンが正しくありません。",
+        "有効なロールを1つ指定してください。",
       );
     const { hash, salt } = await hashPassword(password);
     database.exec("BEGIN IMMEDIATE");
     try {
       const result = database
         .prepare(
-          "INSERT INTO users (user_id, display_name, password_hash, password_salt, avatar_key) VALUES (?, ?, ?, ?, ?)",
+          "INSERT INTO users (user_id, display_name, password_hash, password_salt) VALUES (?, ?, ?, ?)",
         )
-        .run(userId, displayName, hash, salt, avatarKey);
+        .run(userId, displayName, hash, salt);
       const id = Number(result.lastInsertRowid);
-      const addRole = database.prepare(
-        "INSERT INTO user_roles (user_id, role_code) VALUES (?, ?)",
-      );
-      for (const role of new Set(roleCodes as string[])) addRole.run(id, role);
+      database
+        .prepare("INSERT INTO user_roles (user_id, role_code) VALUES (?, ?)")
+        .run(id, roleCode);
       audit(database, admin.id, "create_user", "user", id, undefined, {
         user_id: userId,
         display_name: displayName,
-        roles: roleCodes,
+        role: roleCode,
       });
       database.exec("COMMIT");
       return context.json(
@@ -427,8 +548,7 @@ export const createApp = (database: AppDatabase) => {
           id,
           user_id: userId,
           display_name: displayName,
-          roles: [...new Set(roleCodes as string[])],
-          avatar_key: avatarKey,
+          roles: [roleCode],
         },
         201,
       );
@@ -542,6 +662,202 @@ export const createApp = (database: AppDatabase) => {
       }
     });
   });
+  app.patch("/api/v1/admin/users/:userId/departments", async (context) => {
+    const admin = requireAnyRole(database, context.req.header("Cookie"), [
+      "admin",
+    ]);
+    const userId = positiveId(context.req.param("userId"), "ユーザーID");
+    if (
+      !database
+        .prepare("SELECT 1 FROM users WHERE id = ? AND archived_at IS NULL")
+        .get(userId)
+    )
+      throw new ApiError(404, "USER_NOT_FOUND", "ユーザーが見つかりません。");
+    const body = await jsonBody(context.req);
+    if (
+      !Array.isArray(body.department_ids) ||
+      body.department_ids.some(
+        (id) => !Number.isSafeInteger(id) || Number(id) < 1,
+      )
+    )
+      throw new ApiError(
+        400,
+        "VALIDATION_ERROR",
+        "所属部門を正しく指定してください。",
+      );
+    const departmentIds = [
+      ...new Set((body.department_ids as number[]).map(Number)),
+    ];
+    const primaryDepartmentId =
+      body.primary_department_id === null ||
+      body.primary_department_id === undefined
+        ? null
+        : Number(body.primary_department_id);
+    if (
+      primaryDepartmentId !== null &&
+      !departmentIds.includes(primaryDepartmentId)
+    )
+      throw new ApiError(
+        400,
+        "VALIDATION_ERROR",
+        "主所属は所属部門から選択してください。",
+      );
+    if (departmentIds.length > 0) {
+      const found = Number(
+        (
+          database
+            .prepare(
+              `SELECT COUNT(*) AS count FROM departments WHERE id IN (${departmentIds.map(() => "?").join(",")}) AND archived_at IS NULL`,
+            )
+            .get(...departmentIds) as { count: number }
+        ).count,
+      );
+      if (found !== departmentIds.length)
+        throw new ApiError(
+          404,
+          "DEPARTMENT_NOT_FOUND",
+          "所属先に利用できない組織が含まれています。",
+        );
+    }
+    const before = database
+      .prepare(
+        "SELECT department_id, is_primary FROM user_departments WHERE user_id = ? ORDER BY department_id",
+      )
+      .all(userId);
+    database.exec("BEGIN IMMEDIATE");
+    try {
+      database
+        .prepare("DELETE FROM user_departments WHERE user_id = ?")
+        .run(userId);
+      const insert = database.prepare(
+        "INSERT INTO user_departments (user_id, department_id, is_primary) VALUES (?, ?, ?)",
+      );
+      for (const departmentId of departmentIds)
+        insert.run(
+          userId,
+          departmentId,
+          departmentId === primaryDepartmentId ? 1 : 0,
+        );
+      const after = database
+        .prepare(
+          "SELECT department_id, is_primary FROM user_departments WHERE user_id = ? ORDER BY department_id",
+        )
+        .all(userId);
+      audit(
+        database,
+        admin.id,
+        "update_user_departments",
+        "user",
+        userId,
+        before,
+        after,
+      );
+      database.exec("COMMIT");
+      return context.json({ user_id: userId, departments: after });
+    } catch (error) {
+      database.exec("ROLLBACK");
+      throw error;
+    }
+  });
+  app.get("/api/v1/admin/access-requests", (context) => {
+    requireAnyRole(database, context.req.header("Cookie"), ["admin"]);
+    const items = database
+      .prepare(
+        `SELECT ar.id, ar.requester_user_id, u.user_id, u.display_name, ar.request_type,
+        ar.requested_value, ar.reason, ar.status, ar.review_reason, ar.created_at, ar.reviewed_at
+        FROM access_requests ar JOIN users u ON u.id = ar.requester_user_id
+        ORDER BY ar.status = 'pending' DESC, ar.id DESC LIMIT 200`,
+      )
+      .all();
+    return context.json({ items });
+  });
+  app.post(
+    "/api/v1/admin/access-requests/:requestId/decision",
+    async (context) => {
+      const admin = requireAnyRole(database, context.req.header("Cookie"), [
+        "admin",
+      ]);
+      const requestId = positiveId(context.req.param("requestId"), "申請ID");
+      const body = await jsonBody(context.req);
+      const decision = stringValue(body, "decision", 8, 8);
+      if (decision !== "approved" && decision !== "rejected")
+        throw new ApiError(
+          400,
+          "VALIDATION_ERROR",
+          "審査結果が正しくありません。",
+        );
+      const reviewReason = stringValue(body, "review_reason", 1, 500);
+      const request = database
+        .prepare("SELECT * FROM access_requests WHERE id = ?")
+        .get(requestId) as Record<string, unknown> | undefined;
+      if (!request)
+        throw new ApiError(
+          404,
+          "ACCESS_REQUEST_NOT_FOUND",
+          "変更申請が見つかりません。",
+        );
+      if (request.status !== "pending")
+        throw new ApiError(
+          409,
+          "ACCESS_REQUEST_ALREADY_REVIEWED",
+          "この申請は審査済みです。",
+        );
+      const reviewedAt = new Date().toISOString();
+      database.exec("BEGIN IMMEDIATE");
+      try {
+        if (decision === "approved") {
+          if (request.request_type === "role") {
+            database
+              .prepare("DELETE FROM user_roles WHERE user_id = ?")
+              .run(Number(request.requester_user_id));
+            database
+              .prepare(
+                "INSERT INTO user_roles (user_id, role_code) VALUES (?, ?)",
+              )
+              .run(
+                Number(request.requester_user_id),
+                String(request.requested_value),
+              );
+          } else
+            database
+              .prepare(
+                "INSERT OR IGNORE INTO user_permissions (user_id, permission_code, granted_by_user_id) VALUES (?, ?, ?)",
+              )
+              .run(
+                Number(request.requester_user_id),
+                String(request.requested_value),
+                admin.id,
+              );
+        }
+        database
+          .prepare(
+            "UPDATE access_requests SET status = ?, reviewed_by_user_id = ?, review_reason = ?, reviewed_at = ? WHERE id = ?",
+          )
+          .run(decision, admin.id, reviewReason, reviewedAt, requestId);
+        audit(
+          database,
+          admin.id,
+          "review_access_request",
+          "access_request",
+          requestId,
+          request,
+          {
+            status: decision,
+            review_reason: reviewReason,
+          },
+        );
+        database.exec("COMMIT");
+        return context.json({
+          id: requestId,
+          status: decision,
+          reviewed_at: reviewedAt,
+        });
+      } catch (error) {
+        database.exec("ROLLBACK");
+        throw error;
+      }
+    },
+  );
   app.get("/api/v1/admin/sessions", (context) => {
     requireAnyRole(database, context.req.header("Cookie"), ["admin"]);
     const rows = database
@@ -894,6 +1210,22 @@ export const createApp = (database: AppDatabase) => {
     const pageSize = pageRequest(context.req.query("page_size"), 30, 100);
     const query = context.req.query("query")?.trim() ?? "";
     const status = context.req.query("status");
+    const categoryId = context.req.query("category_id");
+    const sort = context.req.query("sort") ?? "asset_code_asc";
+    const sortOrders: Record<string, string> = {
+      asset_code_asc: "a.asset_code ASC",
+      asset_code_desc: "a.asset_code DESC",
+      name_asc: "a.name COLLATE NOCASE ASC, a.asset_code ASC",
+      name_desc: "a.name COLLATE NOCASE DESC, a.asset_code ASC",
+      category_asc:
+        "COALESCE(c.name, '未分類') COLLATE NOCASE ASC, a.asset_code ASC",
+      location_asc:
+        "COALESCE(l.name, '場所未設定') COLLATE NOCASE ASC, a.asset_code ASC",
+      status_asc: "a.status ASC, a.asset_code ASC",
+    };
+    const orderBy = sortOrders[sort];
+    if (!orderBy)
+      throw new ApiError(400, "VALIDATION_ERROR", "並び順が正しくありません。");
     const where: string[] = ["a.archived_at IS NULL"];
     const params: Array<string | number> = [];
     if (query) {
@@ -906,6 +1238,18 @@ export const createApp = (database: AppDatabase) => {
       where.push("a.status = ?");
       params.push(status);
     }
+    if (categoryId) {
+      const parsedCategoryId = Number(categoryId);
+      if (!Number.isSafeInteger(parsedCategoryId) || parsedCategoryId <= 0) {
+        throw new ApiError(
+          400,
+          "VALIDATION_ERROR",
+          "カテゴリが正しくありません。",
+        );
+      }
+      where.push("a.category_id = ?");
+      params.push(parsedCategoryId);
+    }
     const clause = `WHERE ${where.join(" AND ")}`;
     const total = Number(
       (
@@ -916,7 +1260,16 @@ export const createApp = (database: AppDatabase) => {
     );
     const rows = database
       .prepare(
-        `SELECT a.id, a.asset_code, a.name, a.manufacturer, a.model_number, a.serial_number, a.status, a.location_id, l.name location_name, a.version, a.created_at FROM assets a LEFT JOIN locations l ON l.id = a.location_id ${clause} ORDER BY a.asset_code ASC LIMIT ? OFFSET ?`,
+        `SELECT a.id, a.asset_code, a.name, a.manufacturer, a.model_number, a.serial_number, a.status,
+        c.name AS category_name,
+        a.location_id, l.name location_name, a.version, a.created_at,
+        parent.asset_code AS parent_asset_code, parent.name AS parent_asset_name,
+        (SELECT COUNT(*) FROM asset_relations children WHERE children.parent_asset_id = a.id) AS child_count
+        FROM assets a LEFT JOIN locations l ON l.id = a.location_id
+        LEFT JOIN categories c ON c.id = a.category_id
+        LEFT JOIN asset_relations relation ON relation.child_asset_id = a.id
+        LEFT JOIN assets parent ON parent.id = relation.parent_asset_id
+        ${clause} ORDER BY ${orderBy} LIMIT ? OFFSET ?`,
       )
       .all(...params, pageSize, (page - 1) * pageSize);
     return context.json({
@@ -994,12 +1347,22 @@ export const createApp = (database: AppDatabase) => {
         "SELECT a.id, a.asset_code, a.name, a.status FROM asset_relations r JOIN assets a ON a.id = r.child_asset_id WHERE r.parent_asset_id = ? AND a.archived_at IS NULL ORDER BY a.asset_code",
       )
       .all(found.id);
+    const parent = database
+      .prepare(
+        "SELECT a.id, a.asset_code, a.name, a.status FROM asset_relations r JOIN assets a ON a.id = r.parent_asset_id WHERE r.child_asset_id = ? AND a.archived_at IS NULL",
+      )
+      .get(found.id);
     const timeline = database
       .prepare(
         "SELECT movement_type, from_location_id, to_location_id, external_destination, reason, created_at FROM asset_movements WHERE asset_id = ? ORDER BY created_at DESC LIMIT 100",
       )
       .all(found.id);
-    return context.json({ ...asset, children, timeline });
+    return context.json({
+      ...asset,
+      parent: parent ?? null,
+      children,
+      timeline,
+    });
   });
   app.get("/api/v1/assets/:assetId", (context) => {
     requireUser(database, context.req.header("Cookie"));
@@ -1014,12 +1377,22 @@ export const createApp = (database: AppDatabase) => {
         "SELECT a.id, a.asset_code, a.name, a.status FROM asset_relations r JOIN assets a ON a.id = r.child_asset_id WHERE r.parent_asset_id = ? AND a.archived_at IS NULL ORDER BY a.asset_code",
       )
       .all(Number(asset.id));
+    const parent = database
+      .prepare(
+        "SELECT a.id, a.asset_code, a.name, a.status FROM asset_relations r JOIN assets a ON a.id = r.parent_asset_id WHERE r.child_asset_id = ? AND a.archived_at IS NULL",
+      )
+      .get(Number(asset.id));
     const timeline = database
       .prepare(
         "SELECT movement_type, from_location_id, to_location_id, external_destination, reason, created_at FROM asset_movements WHERE asset_id = ? ORDER BY created_at DESC LIMIT 100",
       )
       .all(Number(asset.id));
-    return context.json({ ...asset, children, timeline });
+    return context.json({
+      ...asset,
+      parent: parent ?? null,
+      children,
+      timeline,
+    });
   });
   app.patch("/api/v1/assets/:assetId", async (context) => {
     const user = requireAnyRole(database, context.req.header("Cookie"), [
@@ -1255,7 +1628,6 @@ export const createApp = (database: AppDatabase) => {
   app.post("/api/v1/projects", async (context) => {
     const user = requireUser(database, context.req.header("Cookie"));
     const body = await jsonBody(context.req);
-    const projectCode = stringValue(body, "project_code", 2, 30).toUpperCase();
     const name = stringValue(body, "name", 1, 100);
     const startsAt = stringValue(body, "starts_at", 20, 40);
     const endsAt = stringValue(body, "ends_at", 20, 40);
@@ -1269,31 +1641,51 @@ export const createApp = (database: AppDatabase) => {
         "VALIDATION_ERROR",
         "案件期間が正しくありません。",
       );
-    const result = database
-      .prepare(
-        "INSERT INTO projects (project_code, name, shooting_location, starts_at, ends_at, owner_user_id, notes) VALUES (?, ?, ?, ?, ?, ?, ?)",
-      )
-      .run(
-        projectCode,
-        name,
-        optionalString(body, "shooting_location", 200) ?? "",
-        startsAt,
-        endsAt,
-        user.id,
-        optionalString(body, "notes", 2000) ?? "",
-      );
-    const id = Number(result.lastInsertRowid);
-    audit(database, user.id, "create_project", "project", id);
-    return context.json(
-      database.prepare("SELECT * FROM projects WHERE id = ?").get(id),
-      201,
-    );
+    const jst = new Date(new Date(startsAt).getTime() + 9 * 60 * 60 * 1000);
+    const calendarYear = jst.getUTCFullYear();
+    const fiscalYear =
+      jst.getUTCMonth() + 1 >= 4 ? calendarYear : calendarYear - 1;
+    const prefix = `PJ-${fiscalYear}-`;
+    database.exec("BEGIN IMMEDIATE");
+    try {
+      const row = database
+        .prepare(
+          "SELECT MAX(CAST(substr(project_code, 9) AS INTEGER)) AS sequence FROM projects WHERE project_code LIKE ?",
+        )
+        .get(`${prefix}%`) as { sequence: number | null };
+      const projectCode = `${prefix}${String((row.sequence ?? 0) + 1).padStart(4, "0")}`;
+      const result = database
+        .prepare(
+          "INSERT INTO projects (project_code, name, shooting_location, starts_at, ends_at, owner_user_id, notes) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        )
+        .run(
+          projectCode,
+          name,
+          optionalString(body, "shooting_location", 200) ?? "",
+          startsAt,
+          endsAt,
+          user.id,
+          optionalString(body, "notes", 2000) ?? "",
+        );
+      const id = Number(result.lastInsertRowid);
+      audit(database, user.id, "create_project", "project", id, undefined, {
+        project_code: projectCode,
+      });
+      const created = database
+        .prepare("SELECT * FROM projects WHERE id = ?")
+        .get(id);
+      database.exec("COMMIT");
+      return context.json(created, 201);
+    } catch (error) {
+      database.exec("ROLLBACK");
+      throw error;
+    }
   });
   app.get("/api/v1/reservations", (context) => {
     requireUser(database, context.req.header("Cookie"));
     const rows = database
       .prepare(
-        `SELECT r.id, r.project_id, p.name AS project_name, r.requester_user_id, r.destination, r.starts_at, r.ends_at, r.status, r.notes, r.version,
+        `SELECT r.id, r.project_id, p.project_code, p.name AS project_name, r.requester_user_id, r.destination, r.starts_at, r.ends_at, r.status, r.notes, r.version,
       COUNT(ra.asset_id) AS asset_count, GROUP_CONCAT(a.asset_code) AS asset_codes
       FROM reservations r JOIN projects p ON p.id = r.project_id
       LEFT JOIN reservation_assets ra ON ra.reservation_id = r.id LEFT JOIN assets a ON a.id = ra.asset_id
@@ -1307,6 +1699,32 @@ export const createApp = (database: AppDatabase) => {
       total: rows.length,
       total_pages: 1,
     });
+  });
+  app.get("/api/v1/reservations/:reservationId/assets", (context) => {
+    requireUser(database, context.req.header("Cookie"));
+    const reservationId = positiveId(
+      context.req.param("reservationId"),
+      "予約ID",
+    );
+    if (
+      !database
+        .prepare("SELECT 1 FROM reservations WHERE id = ?")
+        .get(reservationId)
+    )
+      throw new ApiError(
+        404,
+        "RESERVATION_NOT_FOUND",
+        "予約が見つかりません。",
+      );
+    const items = database
+      .prepare(
+        `SELECT a.id, a.asset_code, a.name, a.manufacturer, a.model_number, a.status,
+        ra.checked_out_at, ra.returned_at
+        FROM reservation_assets ra JOIN assets a ON a.id = ra.asset_id
+        WHERE ra.reservation_id = ? ORDER BY a.asset_code`,
+      )
+      .all(reservationId);
+    return context.json({ items });
   });
   app.post("/api/v1/reservations", async (context) => {
     const user = requireUser(database, context.req.header("Cookie"));

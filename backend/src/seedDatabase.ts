@@ -10,14 +10,13 @@ const createUser = async (
   userId: string,
   displayName: string,
   role: string,
-  avatarKey: string,
 ) => {
   const { hash, salt } = await hashPassword(temporaryPassword);
   const result = database
     .prepare(
-      "INSERT INTO users (user_id, display_name, password_hash, password_salt, avatar_key) VALUES (?, ?, ?, ?, ?)",
+      "INSERT INTO users (user_id, display_name, password_hash, password_salt) VALUES (?, ?, ?, ?)",
     )
-    .run(userId, displayName, hash, salt, avatarKey);
+    .run(userId, displayName, hash, salt);
   database
     .prepare("INSERT INTO user_roles (user_id, role_code) VALUES (?, ?)")
     .run(result.lastInsertRowid, role);
@@ -57,6 +56,20 @@ const insertAsset = (
   return id;
 };
 
+const insertOrganization = (
+  code: string,
+  name: string,
+  unitType: "division" | "department" | "team",
+  parentId: number | null = null,
+) =>
+  Number(
+    database
+      .prepare(
+        "INSERT INTO departments (department_code, name, unit_type, parent_id) VALUES (?, ?, ?, ?)",
+      )
+      .run(code, name, unitType, parentId).lastInsertRowid,
+  );
+
 const userCount = (
   database.prepare("SELECT COUNT(*) AS count FROM users").get() as {
     count: number;
@@ -71,26 +84,107 @@ if (userCount > 0) {
 
 try {
   database.exec("BEGIN IMMEDIATE");
-  const adminId = await createUser("admin.cinegu", "綾瀬 管理", "admin", "cat");
+  const adminId = await createUser("admin.cinegu", "綾瀬 管理", "admin");
   const managerId = await createUser(
     "manager.cinegu",
     "椎名 機材",
     "asset_manager",
-    "chicken",
   );
   const purchaserId = await createUser(
     "buyer.cinegu",
     "水野 購買",
     "purchaser_approver",
-    "fox",
   );
-  const operatorId = await createUser(
-    "operator.cinegu",
-    "東雲 撮影",
-    "user",
-    "penguin",
+  const operatorId = await createUser("operator.cinegu", "東雲 撮影", "user");
+  const auditId = await createUser("audit.cinegu", "真壁 監査", "auditor");
+  const lightingManagerId = await createUser(
+    "lighting.cinegu",
+    "白石 照明",
+    "asset_manager",
   );
-  await createUser("audit.cinegu", "真壁 監査", "auditor", "bear");
+  const soundManagerId = await createUser(
+    "sound.cinegu",
+    "音羽 録音",
+    "asset_manager",
+  );
+  const producerId = await createUser("producer.cinegu", "高城 制作", "user");
+  const osakaOperatorId = await createUser("osaka.camera", "難波 撮影", "user");
+  const rentalOperatorId = await createUser(
+    "rental.cinegu",
+    "有明 貸出",
+    "asset_manager",
+  );
+
+  const corporateDivision = insertOrganization(
+    "CORPORATE",
+    "コーポレート本部",
+    "division",
+  );
+  const productionDivision = insertOrganization(
+    "PRODUCTION",
+    "映像制作本部",
+    "division",
+  );
+  const technologyDepartment = insertOrganization(
+    "TECH",
+    "撮影技術部",
+    "department",
+    productionDivision,
+  );
+  const cameraTeam = insertOrganization(
+    "TECH_CAMERA",
+    "カメラチーム",
+    "team",
+    technologyDepartment,
+  );
+  const lightingTeam = insertOrganization(
+    "TECH_LIGHTING",
+    "照明チーム",
+    "team",
+    technologyDepartment,
+  );
+  const soundTeam = insertOrganization(
+    "TECH_SOUND",
+    "録音チーム",
+    "team",
+    technologyDepartment,
+  );
+  const productionDepartment = insertOrganization(
+    "PRODUCTION_MGMT",
+    "制作部",
+    "department",
+    productionDivision,
+  );
+  const procurementTeam = insertOrganization(
+    "CORP_PROCUREMENT",
+    "購買チーム",
+    "team",
+    corporateDivision,
+  );
+  const osakaDivision = insertOrganization("OSAKA", "関西制作本部", "division");
+  const osakaCameraTeam = insertOrganization(
+    "OSAKA_CAMERA",
+    "関西カメラチーム",
+    "team",
+    osakaDivision,
+  );
+
+  const addMembership = database.prepare(
+    "INSERT INTO user_departments (user_id, department_id, is_primary) VALUES (?, ?, ?)",
+  );
+  addMembership.run(adminId, corporateDivision, 1);
+  addMembership.run(auditId, corporateDivision, 1);
+  addMembership.run(purchaserId, procurementTeam, 1);
+  addMembership.run(managerId, cameraTeam, 1);
+  addMembership.run(managerId, lightingTeam, 0);
+  addMembership.run(operatorId, cameraTeam, 1);
+  addMembership.run(operatorId, productionDepartment, 0);
+  addMembership.run(lightingManagerId, lightingTeam, 1);
+  addMembership.run(soundManagerId, soundTeam, 1);
+  addMembership.run(producerId, productionDepartment, 1);
+  addMembership.run(producerId, cameraTeam, 0);
+  addMembership.run(osakaOperatorId, osakaCameraTeam, 1);
+  addMembership.run(rentalOperatorId, technologyDepartment, 1);
 
   const tokyo = Number(
     database
@@ -149,6 +243,27 @@ try {
       )
       .run().lastInsertRowid,
   );
+  const lightingCategory = Number(
+    database
+      .prepare(
+        "INSERT INTO categories (name, display_order) VALUES ('照明', 40)",
+      )
+      .run().lastInsertRowid,
+  );
+  const audioCategory = Number(
+    database
+      .prepare(
+        "INSERT INTO categories (name, display_order) VALUES ('音声', 50)",
+      )
+      .run().lastInsertRowid,
+  );
+  const gripCategory = Number(
+    database
+      .prepare(
+        "INSERT INTO categories (name, display_order) VALUES ('特機・グリップ', 60)",
+      )
+      .run().lastInsertRowid,
+  );
   database
     .prepare(
       "INSERT INTO classification_rules (category_id, field_name, pattern, priority) VALUES (?, 'name', 'ALEXA', 10)",
@@ -201,11 +316,115 @@ try {
     2_100_000,
     "maintenance",
   );
+  const sonyCamera = insertAsset(
+    "Cinema Line FX6",
+    "Sony",
+    "ILME-FX6V",
+    prepRoom,
+    cameraCategory,
+    880_000,
+  );
+  const sonyMonitor = insertAsset(
+    "FX6 ビューファインダー",
+    "Sony",
+    "FX6-VF",
+    prepRoom,
+    accessoryCategory,
+    65_000,
+  );
+  const ledLight = insertAsset(
+    "SkyPanel X21",
+    "ARRI",
+    "L0.0049706",
+    shelfA,
+    lightingCategory,
+    1_280_000,
+  );
+  const ledPower = insertAsset(
+    "SkyPanel X21 電源ユニット",
+    "ARRI",
+    "PSU-X21",
+    shelfA,
+    accessoryCategory,
+    180_000,
+  );
+  const soundRecorder = insertAsset(
+    "833 Portable Compact Mixer-Recorder",
+    "Sound Devices",
+    "833",
+    shelfA,
+    audioCategory,
+    980_000,
+  );
+  const boomMic = insertAsset(
+    "MKH 8060",
+    "Sennheiser",
+    "MKH8060",
+    shelfA,
+    audioCategory,
+    210_000,
+  );
+  const wirelessA = insertAsset(
+    "ワイヤレスマイク Aセット",
+    "Wisycom",
+    "MCR54",
+    shelfA,
+    audioCategory,
+    640_000,
+  );
+  const tripod = insertAsset(
+    "Video 20 S2 三脚",
+    "Sachtler",
+    "Video20S2",
+    osaka,
+    gripCategory,
+    1_100_000,
+  );
+  const gimbal = insertAsset(
+    "DJI Ronin 2",
+    "DJI",
+    "RONIN2",
+    shelfA,
+    gripCategory,
+    920_000,
+  );
+  const gimbalRing = insertAsset(
+    "Ronin 2 Ready Rig",
+    "DJI",
+    "R2-RING",
+    shelfA,
+    accessoryCategory,
+    120_000,
+  );
+  insertAsset(
+    "CFexpress Type B 1TB",
+    "Angelbird",
+    "AVP1T0CFXBSE",
+    shelfA,
+    accessoryCategory,
+    98_000,
+  );
+  insertAsset(
+    "Vマウントバッテリー 150Wh",
+    "IDX",
+    "DUO-C150",
+    osaka,
+    accessoryCategory,
+    72_000,
+  );
   database
     .prepare(
       "INSERT INTO asset_relations (parent_asset_id, child_asset_id, created_by_user_id) VALUES (?, ?, ?)",
     )
     .run(camera, battery, managerId);
+  const addRelation = database.prepare(
+    "INSERT INTO asset_relations (parent_asset_id, child_asset_id, created_by_user_id) VALUES (?, ?, ?)",
+  );
+  addRelation.run(sonyCamera, sonyMonitor, managerId);
+  addRelation.run(ledLight, ledPower, lightingManagerId);
+  addRelation.run(soundRecorder, boomMic, soundManagerId);
+  addRelation.run(soundRecorder, wirelessA, soundManagerId);
+  addRelation.run(gimbal, gimbalRing, managerId);
   database
     .prepare(
       "INSERT INTO asset_movements (asset_id, movement_type, to_location_id, reason, actor_user_id) VALUES (?, 'permanent_move', ?, '初期登録', ?)",
@@ -237,6 +456,40 @@ try {
   addReservationAsset.run(reservation, camera);
   addReservationAsset.run(reservation, lens);
 
+  const interviewProject = Number(
+    database
+      .prepare(
+        "INSERT INTO projects (project_code, name, shooting_location, starts_at, ends_at, owner_user_id) VALUES ('PJ-2026-0002', '経営者インタビュー', '丸の内スタジオ', '2026-08-25T01:00:00.000Z', '2026-08-25T10:00:00.000Z', ?)",
+      )
+      .run(producerId).lastInsertRowid,
+  );
+  const interviewReservation = Number(
+    database
+      .prepare(
+        "INSERT INTO reservations (project_id, requester_user_id, destination, starts_at, ends_at, status) VALUES (?, ?, '丸の内スタジオ', '2026-08-25T00:00:00.000Z', '2026-08-26T03:00:00.000Z', 'reserved')",
+      )
+      .run(interviewProject, producerId).lastInsertRowid,
+  );
+  addReservationAsset.run(interviewReservation, sonyCamera);
+  addReservationAsset.run(interviewReservation, soundRecorder);
+
+  const osakaProject = Number(
+    database
+      .prepare(
+        "INSERT INTO projects (project_code, name, shooting_location, starts_at, ends_at, owner_user_id) VALUES ('PJ-2026-0003', '関西観光キャンペーン', '神戸・大阪', '2026-09-03T00:00:00.000Z', '2026-09-06T09:00:00.000Z', ?)",
+      )
+      .run(osakaOperatorId).lastInsertRowid,
+  );
+  const osakaReservation = Number(
+    database
+      .prepare(
+        "INSERT INTO reservations (project_id, requester_user_id, destination, starts_at, ends_at, status) VALUES (?, ?, '神戸・大阪ロケ', '2026-09-02T05:00:00.000Z', '2026-09-07T03:00:00.000Z', 'reserved')",
+      )
+      .run(osakaProject, osakaOperatorId).lastInsertRowid,
+  );
+  addReservationAsset.run(osakaReservation, tripod);
+  addReservationAsset.run(osakaReservation, gimbal);
+
   const stocktake = Number(
     database
       .prepare(
@@ -256,18 +509,54 @@ try {
     )
     .run(stocktake, camera, managerId);
 
-  const department = Number(
-    database
-      .prepare("INSERT INTO departments (name) VALUES ('撮影技術部')")
-      .run().lastInsertRowid,
-  );
   const budget = Number(
     database
       .prepare(
         "INSERT INTO budgets (fiscal_year, department_id, name, amount, starts_on, ends_on) VALUES (2026, ?, 'カメラ更新予算', 12000000, '2026-04-01', '2027-03-31')",
       )
-      .run(department).lastInsertRowid,
+      .run(cameraTeam).lastInsertRowid,
   );
+  const insertHistoricBudget = database.prepare(
+    "INSERT INTO budgets (fiscal_year, department_id, name, amount, starts_on, ends_on, comparison_group, cost_category, parameters_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  );
+  insertHistoricBudget.run(
+    2024,
+    cameraTeam,
+    "カメラ更新予算",
+    8_500_000,
+    "2024-04-01",
+    "2025-03-31",
+    "CAMERA_RENEWAL",
+    "機材更新",
+    '{"region":"東京","priority":"standard"}',
+  );
+  insertHistoricBudget.run(
+    2025,
+    cameraTeam,
+    "カメラ更新予算",
+    10_000_000,
+    "2025-04-01",
+    "2026-03-31",
+    "CAMERA_RENEWAL",
+    "機材更新",
+    '{"region":"東京","priority":"high"}',
+  );
+  insertHistoricBudget.run(
+    2026,
+    lightingTeam,
+    "照明更新予算",
+    6_000_000,
+    "2026-04-01",
+    "2027-03-31",
+    "LIGHTING_RENEWAL",
+    "機材更新",
+    '{"region":"東京","priority":"standard"}',
+  );
+  database
+    .prepare(
+      'UPDATE budgets SET comparison_group = \'CAMERA_RENEWAL\', cost_category = \'機材更新\', parameters_json = \'{"region":"東京","priority":"high"}\' WHERE id = ?',
+    )
+    .run(budget);
   const supplier = Number(
     database
       .prepare(
@@ -326,7 +615,7 @@ try {
     "CINEGU業務シードを作成しました。次の一時パスワードは今だけ表示されます。",
   );
   console.log(
-    "対象ユーザー: admin.cinegu, manager.cinegu, buyer.cinegu, operator.cinegu, audit.cinegu",
+    "対象ユーザー: admin.cinegu, manager.cinegu, buyer.cinegu, operator.cinegu, audit.cinegu, lighting.cinegu, sound.cinegu, producer.cinegu, osaka.camera, rental.cinegu",
   );
   console.log(`一時パスワード: ${temporaryPassword}`);
   console.log(

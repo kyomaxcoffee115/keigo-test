@@ -114,11 +114,54 @@ export const registerOperationsRoutes = (app: Hono, database: AppDatabase) => {
         "SELECT r.id, p.name AS project_name, r.destination, r.ends_at FROM reservations r JOIN projects p ON p.id = r.project_id WHERE r.status IN ('reserved', 'checked_out', 'overdue') AND r.ends_at >= ? ORDER BY r.ends_at LIMIT 5",
       )
       .all(new Date().toISOString());
+    const assetStatuses = database
+      .prepare(
+        "SELECT status, COUNT(*) AS count FROM assets WHERE archived_at IS NULL GROUP BY status ORDER BY count DESC",
+      )
+      .all();
+    const reservationTrend = database
+      .prepare(
+        `SELECT substr(starts_at, 1, 7) AS month, COUNT(*) AS count
+         FROM reservations WHERE status <> 'cancelled'
+         GROUP BY substr(starts_at, 1, 7) ORDER BY month DESC LIMIT 6`,
+      )
+      .all()
+      .reverse();
+    const company = {
+      active_users: count(
+        database,
+        "SELECT COUNT(*) AS count FROM users WHERE status = 'active' AND archived_at IS NULL",
+      ),
+      organization_units: count(
+        database,
+        "SELECT COUNT(*) AS count FROM departments WHERE archived_at IS NULL",
+      ),
+      total_assets: count(
+        database,
+        "SELECT COUNT(*) AS count FROM assets WHERE archived_at IS NULL",
+      ),
+      total_asset_value: Number(
+        (
+          database
+            .prepare(
+              "SELECT COALESCE(SUM(purchase_amount), 0) AS amount FROM assets WHERE archived_at IS NULL",
+            )
+            .get() as { amount: number }
+        ).amount,
+      ),
+      active_reservations: count(
+        database,
+        "SELECT COUNT(*) AS count FROM reservations WHERE status IN ('reserved', 'checked_out', 'overdue')",
+      ),
+    };
     return context.json({
       generated_on: today,
       cards,
       budgets,
       upcoming_returns: upcomingReturns,
+      asset_statuses: assetStatuses,
+      reservation_trend: reservationTrend,
+      company,
     });
   });
 
@@ -358,12 +401,57 @@ export const registerOperationsRoutes = (app: Hono, database: AppDatabase) => {
     ]);
     const currentPage = page(context.req.query("page"));
     const pageSize = 50;
-    const total = count(database, "SELECT COUNT(*) AS count FROM audit_logs");
+    const actorUserId = context.req.query("actor_user_id");
+    const action = context.req.query("action")?.trim() ?? "";
+    const from = context.req.query("from")?.trim() ?? "";
+    const to = context.req.query("to")?.trim() ?? "";
+    if (actorUserId && (!/^\d+$/.test(actorUserId) || Number(actorUserId) < 1))
+      throw new ApiError(
+        400,
+        "VALIDATION_ERROR",
+        "実行ユーザーが正しくありません。",
+      );
+    if (action.length > 100)
+      throw new ApiError(400, "VALIDATION_ERROR", "操作名が正しくありません。");
+    if (
+      (from && Number.isNaN(Date.parse(from))) ||
+      (to && Number.isNaN(Date.parse(to))) ||
+      (from && to && from > to)
+    )
+      throw new ApiError(
+        400,
+        "VALIDATION_ERROR",
+        "日時範囲が正しくありません。",
+      );
+    const where: string[] = [];
+    const params: Array<string | number> = [];
+    if (actorUserId) {
+      where.push("al.actor_user_id = ?");
+      params.push(Number(actorUserId));
+    }
+    if (action) {
+      where.push("al.action = ?");
+      params.push(action);
+    }
+    if (from) {
+      where.push("al.created_at >= ?");
+      params.push(from);
+    }
+    if (to) {
+      where.push("al.created_at <= ?");
+      params.push(to);
+    }
+    const clause = where.length ? `WHERE ${where.join(" AND ")}` : "";
+    const total = count(
+      database,
+      `SELECT COUNT(*) AS count FROM audit_logs al ${clause}`,
+      ...params,
+    );
     const items = database
       .prepare(
-        "SELECT al.id, al.action, al.target_type, al.target_id, al.reason, al.created_at, u.display_name AS actor_name FROM audit_logs al LEFT JOIN users u ON u.id = al.actor_user_id ORDER BY al.id DESC LIMIT ? OFFSET ?",
+        `SELECT al.id, al.actor_user_id, al.action, al.target_type, al.target_id, al.reason, al.created_at, u.display_name AS actor_name FROM audit_logs al LEFT JOIN users u ON u.id = al.actor_user_id ${clause} ORDER BY al.id DESC LIMIT ? OFFSET ?`,
       )
-      .all(pageSize, (currentPage - 1) * pageSize);
+      .all(...params, pageSize, (currentPage - 1) * pageSize);
     return context.json({
       items,
       page: currentPage,

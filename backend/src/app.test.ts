@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { createApp, frontendOrigins } from "./app.js";
 import { createHash } from "node:crypto";
-import { hashPassword } from "./auth.js";
+import { hashPassword, verifyPassword } from "./auth.js";
 import { openDatabase, type AppDatabase } from "./database.js";
 
 let database: AppDatabase;
@@ -49,22 +49,131 @@ describe("assets API", () => {
       "http://127.0.0.1:5173",
     ]);
   });
-  it("開発時はスマートフォン検証用のプライベートLAN送信元を許可する", async () => {
-    const response = await createApp(database).request("/api/v1/auth/login", {
-      method: "POST",
-      headers: {
-        Origin: "http://192.168.1.20:5173",
-        "Content-Type": "application/json",
+  it("本人が表示名を変更しロール変更希望を申請できる", async () => {
+    const profile = await request("/api/v1/auth/profile", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ display_name: "新しい表示名" }),
+    });
+    expect(profile.status).toBe(200);
+    expect(await profile.json()).toMatchObject({
+      user: {
+        display_name: "新しい表示名",
+        permissions: expect.arrayContaining(["users.manage"]),
+        departments: [],
       },
+    });
+    const accessRequest = await request("/api/v1/auth/access-requests", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        user_id: "manager",
-        password: "long-enough-password",
+        request_type: "role",
+        requested_value: "asset_manager",
+        reason: "撮影機材の管理を担当するため",
       }),
     });
-    expect(response.status).toBe(200);
-    expect(response.headers.get("Access-Control-Allow-Origin")).toBe(
-      "http://192.168.1.20:5173",
+    expect(accessRequest.status).toBe(201);
+    expect(await accessRequest.json()).toMatchObject({ status: "pending" });
+  });
+
+  it("本人確認後にパスワードを変更し全セッションを失効する", async () => {
+    const incorrect = await request("/api/v1/auth/password", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        current_password: "incorrect-password",
+        new_password: "new-long-enough-password",
+      }),
+    });
+    expect(incorrect.status).toBe(401);
+    const changed = await request("/api/v1/auth/password", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        current_password: "long-enough-password",
+        new_password: "new-long-enough-password",
+      }),
+    });
+    expect(changed.status).toBe(204);
+    const credentials = database
+      .prepare(
+        "SELECT password_hash, password_salt FROM users WHERE user_id = 'manager'",
+      )
+      .get() as { password_hash: string; password_salt: string };
+    expect(
+      await verifyPassword(
+        "new-long-enough-password",
+        credentials.password_salt,
+        credentials.password_hash,
+      ),
+    ).toBe(true);
+    expect(
+      database
+        .prepare(
+          "SELECT COUNT(*) AS count FROM sessions WHERE revoked_at IS NULL",
+        )
+        .get(),
+    ).toMatchObject({ count: 0 });
+  });
+
+  it("案件コードを撮影開始日の年度単位で自動発行する", async () => {
+    const first = await request("/api/v1/projects", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "年度末撮影",
+        shooting_location: "東京",
+        starts_at: "2027-03-10T00:00:00.000Z",
+        ends_at: "2027-03-11T00:00:00.000Z",
+      }),
+    });
+    expect(first.status).toBe(201);
+    expect(await first.json()).toMatchObject({ project_code: "PJ-2026-0001" });
+    const second = await request("/api/v1/projects", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "新年度撮影",
+        shooting_location: "大阪",
+        starts_at: "2027-04-10T00:00:00.000Z",
+        ends_at: "2027-04-11T00:00:00.000Z",
+      }),
+    });
+    expect(second.status).toBe(201);
+    expect(await second.json()).toMatchObject({ project_code: "PJ-2027-0001" });
+  });
+  it("カテゴリ絞り込みと許可済みの並び順で機材を一覧できる", async () => {
+    const cameraCategory = database
+      .prepare(
+        "INSERT INTO categories (name, display_order) VALUES ('カメラ', 10)",
+      )
+      .run();
+    const lensCategory = database
+      .prepare(
+        "INSERT INTO categories (name, display_order) VALUES ('レンズ', 20)",
+      )
+      .run();
+    database
+      .prepare(
+        "INSERT INTO assets (asset_code, name, manufacturer, model_number, category_id, location_id) VALUES ('CG-000010', 'Zulu Camera', 'CINEGU', 'Z1', ?, 1), ('CG-000011', 'Alpha Lens', 'CINEGU', 'A1', ?, 1)",
+      )
+      .run(cameraCategory.lastInsertRowid, lensCategory.lastInsertRowid);
+    const filtered = await request(
+      `/api/v1/assets?category_id=${cameraCategory.lastInsertRowid}&sort=name_desc&page_size=12`,
     );
+    expect(filtered.status).toBe(200);
+    expect(await filtered.json()).toMatchObject({
+      total: 1,
+      page_size: 12,
+      items: [
+        {
+          asset_code: "CG-000010",
+          category_name: "カメラ",
+        },
+      ],
+    });
+    const invalidSort = await request("/api/v1/assets?sort=arbitrary_sql");
+    expect(invalidSort.status).toBe(400);
   });
   it("親子関係の循環を拒否する", async () => {
     const parent = database
@@ -190,7 +299,7 @@ describe("assets API", () => {
     ).toMatchObject({ action: "cancel_reservation", reason: "案件中止" });
   });
 
-  it("管理者が動物アイコン付きユーザーを作成する", async () => {
+  it("管理者が業務ロール付きユーザーを作成する", async () => {
     const response = await request("/api/v1/admin/users", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -198,14 +307,52 @@ describe("assets API", () => {
         user_id: "new.operator",
         display_name: "新規撮影者",
         password: "long-enough-password",
-        roles: ["user"],
-        avatar_key: "chicken",
+        role: "user",
       }),
     });
     expect(response.status).toBe(201);
     expect(await response.json()).toMatchObject({
       user_id: "new.operator",
-      avatar_key: "chicken",
+      roles: ["user"],
+    });
+    const multipleRoles = await request("/api/v1/admin/users", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        user_id: "invalid.operator",
+        display_name: "不正ロール",
+        password: "long-enough-password",
+        roles: ["user", "auditor"],
+      }),
+    });
+    expect(multipleRoles.status).toBe(400);
+  });
+
+  it("監査ログを実行者・操作・日時で絞り込める", async () => {
+    const managerId = Number(
+      (
+        database
+          .prepare("SELECT id FROM users WHERE user_id = 'manager'")
+          .get() as { id: number }
+      ).id,
+    );
+    database
+      .prepare(
+        "INSERT INTO audit_logs (actor_user_id, action, target_type, created_at) VALUES (?, 'create_asset', 'asset', '2026-08-01T00:00:00.000Z'), (?, 'archive_asset', 'asset', '2026-08-02T00:00:00.000Z')",
+      )
+      .run(managerId, managerId);
+    const filtered = await request(
+      `/api/v1/reports/audit-logs?actor_user_id=${managerId}&action=create_asset&from=2026-08-01T00:00:00.000Z&to=2026-08-01T23:59:59.999Z`,
+    );
+    expect(filtered.status).toBe(200);
+    expect(await filtered.json()).toMatchObject({
+      total: 1,
+      items: [
+        expect.objectContaining({
+          action: "create_asset",
+          actor_user_id: managerId,
+        }),
+      ],
     });
   });
 

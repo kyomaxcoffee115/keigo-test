@@ -3,7 +3,11 @@ import { computed, onMounted, reactive, ref } from "vue";
 
 import { apiPost, apiRequest, newIdempotencyKey } from "./api.js";
 
-const props = defineProps<{ online: boolean; roles: string[] }>();
+const props = defineProps<{
+  online: boolean;
+  permissions: string[];
+  mode: "procurement" | "budgets";
+}>();
 
 interface Department {
   id: number;
@@ -18,10 +22,17 @@ interface Budget {
   reserved_amount: number;
   spent_amount: number;
   remaining_amount: number;
+  comparison_group: string;
+  cost_category: string;
+  parameters_json: string;
 }
 interface Supplier {
   id: number;
   name: string;
+  contact_name: string;
+  contact_details: string;
+  address: string;
+  notes: string;
 }
 interface PlannedAsset {
   id: number;
@@ -56,7 +67,10 @@ interface Location {
 }
 
 const canManage = computed(() =>
-  props.roles.some((role) => ["admin", "purchaser_approver"].includes(role)),
+  props.permissions.includes("procurement.manage"),
+);
+const canManageBudgets = computed(() =>
+  props.permissions.includes("budgets.manage"),
 );
 const departments = ref<Department[]>([]);
 const budgets = ref<Budget[]>([]);
@@ -67,8 +81,13 @@ const locations = ref<Location[]>([]);
 const busy = ref(false);
 const message = ref("");
 const error = ref("");
-const departmentName = ref("");
-const supplierName = ref("");
+const supplier = reactive({
+  name: "",
+  contact_name: "",
+  contact_details: "",
+  address: "",
+  notes: "",
+});
 const budget = reactive({
   department_id: null as number | null,
   fiscal_year: new Date().getFullYear(),
@@ -76,6 +95,9 @@ const budget = reactive({
   amount: 0,
   starts_on: `${new Date().getFullYear()}-04-01`,
   ends_on: `${new Date().getFullYear() + 1}-03-31`,
+  comparison_group: "",
+  cost_category: "",
+  parameters: { region: "全社", priority: "standard" },
 });
 const purchaseRequest = reactive({
   budget_id: null as number | null,
@@ -100,6 +122,20 @@ function newPlannedAsset() {
 const selectedOrder = computed(() =>
   orders.value.find((item) => item.id === receipt.purchase_order_id),
 );
+const budgetComparisons = computed(() => {
+  const groups = new Map<string, Budget[]>();
+  for (const item of budgets.value) {
+    if (!item.comparison_group) continue;
+    const group = groups.get(item.comparison_group) ?? [];
+    group.push(item);
+    groups.set(item.comparison_group, group);
+  }
+  return [...groups.entries()].map(([name, items]) => ({
+    name,
+    items: items.sort((a, b) => a.fiscal_year - b.fiscal_year),
+    max: Math.max(...items.map((item) => item.amount), 1),
+  }));
+});
 const receivableAssets = computed(() => {
   if (!selectedOrder.value) return [];
   return (
@@ -132,6 +168,15 @@ const run = async (operation: () => Promise<void>) => {
   }
 };
 const load = async () => {
+  if (props.mode === "budgets") {
+    const [departmentRows, budgetPage] = await Promise.all([
+      apiRequest<Department[]>("/api/v1/departments"),
+      apiRequest<{ items: Budget[] }>("/api/v1/budgets"),
+    ]);
+    departments.value = departmentRows;
+    budgets.value = budgetPage.items;
+    return;
+  }
   const [
     departmentRows,
     budgetPage,
@@ -154,18 +199,16 @@ const load = async () => {
   orders.value = orderPage.items;
   locations.value = locationRows;
 };
-const createDepartment = () =>
-  run(async () => {
-    await apiPost("/api/v1/departments", { name: departmentName.value });
-    departmentName.value = "";
-    message.value = "部門を登録しました。";
-    await load();
-  });
 const createSupplier = () =>
   run(async () => {
-    await apiPost("/api/v1/suppliers", { name: supplierName.value });
-    supplierName.value = "";
-    message.value = "仕入先を登録しました。";
+    const created = await apiPost<Supplier>("/api/v1/suppliers", supplier);
+    purchaseRequest.supplier_id = created.id;
+    supplier.name = "";
+    supplier.contact_name = "";
+    supplier.contact_details = "";
+    supplier.address = "";
+    supplier.notes = "";
+    message.value = `${created.name}を仕入先として登録し、導入申請の仕入先へ設定しました。`;
     await load();
   });
 const createBudget = () =>
@@ -174,6 +217,8 @@ const createBudget = () =>
     await apiPost("/api/v1/budgets", budget);
     budget.name = "";
     budget.amount = 0;
+    budget.comparison_group = "";
+    budget.cost_category = "";
     message.value = "予算枠を登録しました。";
     await load();
   });
@@ -285,16 +330,21 @@ onMounted(() => run(load));
 <template>
   <section class="procurement-view">
     <div class="catalog-heading">
-      <span class="eyebrow">PROCUREMENT & BUDGET</span>
-      <h2>購買・予算管理</h2>
-      <p>
+      <span class="eyebrow">{{
+        mode === "budgets" ? "BUDGET MANAGEMENT" : "PROCUREMENT"
+      }}</span>
+      <h2>{{ mode === "budgets" ? "予算管理" : "購買管理" }}</h2>
+      <p v-if="mode === 'procurement'">
         導入予定も数量ではなく一個体ずつ申請し、承認額を予約してから発注・検品します。
+      </p>
+      <p v-else>
+        年度・部門ごとの予算額、予約額、使用額、残額を確認・設定します。
       </p>
     </div>
     <p v-if="error" class="notice notice--error">{{ error }}</p>
     <p v-if="message" class="notice notice--success">{{ message }}</p>
 
-    <div class="budget-cards">
+    <div v-if="mode === 'budgets'" class="budget-cards">
       <article v-for="item in budgets" :key="item.id" class="budget-card">
         <small>{{ item.fiscal_year }}年度 / {{ item.department_name }}</small>
         <h3>{{ item.name }}</h3>
@@ -319,18 +369,34 @@ onMounted(() => run(load));
         予算枠がまだありません。
       </p>
     </div>
+    <div
+      v-if="mode === 'budgets' && budgetComparisons.length"
+      class="budget-comparison-grid"
+    >
+      <article
+        v-for="group in budgetComparisons"
+        :key="group.name"
+        class="panel"
+      >
+        <span class="eyebrow">YEAR-ON-YEAR</span>
+        <h3>{{ group.name }}</h3>
+        <div v-for="item in group.items" :key="item.id" class="comparison-row">
+          <span>{{ item.fiscal_year }}年度</span>
+          <div>
+            <i :style="{ width: `${(item.amount / group.max) * 100}%` }" />
+          </div>
+          <strong>{{ yen(item.amount) }}</strong>
+          <small>使用 {{ yen(item.spent_amount) }}</small>
+        </div>
+      </article>
+    </div>
 
-    <details v-if="canManage" class="panel procurement-master">
-      <summary>部門・仕入先・予算枠を設定</summary>
+    <details
+      v-if="mode === 'budgets' && canManageBudgets"
+      class="panel procurement-master"
+    >
+      <summary>予算枠を設定</summary>
       <div class="master-grid">
-        <form @submit.prevent="createDepartment">
-          <label>部門名<input v-model="departmentName" required /></label
-          ><button :disabled="busy || !online">部門を追加</button>
-        </form>
-        <form @submit.prevent="createSupplier">
-          <label>仕入先名<input v-model="supplierName" required /></label
-          ><button :disabled="busy || !online">仕入先を追加</button>
-        </form>
         <form class="budget-form" @submit.prevent="createBudget">
           <label
             >部門<select v-model="budget.department_id" required>
@@ -352,6 +418,26 @@ onMounted(() => run(load));
           /></label>
           <label>予算名<input v-model="budget.name" required /></label>
           <label
+            >比較グループ<input
+              v-model="budget.comparison_group"
+              placeholder="CAMERA_RENEWAL"
+          /></label>
+          <label
+            >費目<input v-model="budget.cost_category" placeholder="機材更新"
+          /></label>
+          <label
+            >対象地域<input
+              v-model="budget.parameters.region"
+              placeholder="東京・全社など"
+          /></label>
+          <label
+            >優先度<select v-model="budget.parameters.priority">
+              <option value="standard">通常</option>
+              <option value="high">重点</option>
+              <option value="critical">最優先</option>
+            </select></label
+          >
+          <label
             >予算額<input
               v-model.number="budget.amount"
               type="number"
@@ -371,7 +457,53 @@ onMounted(() => run(load));
       </div>
     </details>
 
-    <div class="procurement-layout">
+    <article
+      v-if="mode === 'procurement' && canManage"
+      class="panel procurement-master"
+    >
+      <span class="eyebrow">SUPPLIER</span>
+      <h2>新規仕入先を登録</h2>
+      <div class="master-grid">
+        <form @submit.prevent="createSupplier">
+          <label
+            >仕入先名<input v-model="supplier.name" maxlength="150" required
+          /></label>
+          <label
+            >担当者名<input v-model="supplier.contact_name" maxlength="100"
+          /></label>
+          <label
+            >連絡先<input
+              v-model="supplier.contact_details"
+              maxlength="500"
+              placeholder="電話番号・メールアドレスなど"
+          /></label>
+          <label
+            >住所<input v-model="supplier.address" maxlength="500"
+          /></label>
+          <label
+            >備考<textarea v-model="supplier.notes" rows="2" maxlength="2000" />
+          </label>
+          <button class="primary" :disabled="busy || !online">
+            仕入先を登録して選択
+          </button>
+        </form>
+        <section class="supplier-list">
+          <h3>登録済み仕入先</h3>
+          <p v-if="suppliers.length === 0" class="empty-state">
+            登録済みの仕入先はありません。
+          </p>
+          <ul v-else>
+            <li v-for="item in suppliers" :key="item.id">
+              <strong>{{ item.name }}</strong>
+              <span>{{ item.contact_name || "担当者未設定" }}</span>
+              <small>{{ item.contact_details || "連絡先未設定" }}</small>
+            </li>
+          </ul>
+        </section>
+      </div>
+    </article>
+
+    <div v-if="mode === 'procurement'" class="procurement-layout">
       <article class="panel procurement-form">
         <span class="eyebrow">PURCHASE REQUEST</span>
         <h2>機材導入を申請</h2>
@@ -504,7 +636,10 @@ onMounted(() => run(load));
       </article>
     </div>
 
-    <article v-if="canManage" class="panel receipt-form">
+    <article
+      v-if="mode === 'procurement' && canManage"
+      class="panel receipt-form"
+    >
       <span class="eyebrow">RECEIPT & INSPECTION</span>
       <h2>個体ごとの入荷・検品</h2>
       <form @submit.prevent="receive">

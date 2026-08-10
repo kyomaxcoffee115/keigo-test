@@ -12,23 +12,30 @@
 
 ## リソース
 
-| 領域       | API                                                                                                |
-| ---------- | -------------------------------------------------------------------------------------------------- |
-| 認証       | `/auth/login`, `/auth/logout`, `/auth/me`, `/auth/password`                                        |
-| 管理       | `/admin/users`, `/admin/sessions`                                                                  |
-| 機材       | `/assets`, `/asset-relations`, `/categories`, `/classification-rules`, `/labels`                   |
-| 場所・移動 | `/locations`, `/movements`                                                                         |
-| 案件・貸出 | `/projects`, `/reservations`, `/checkouts`, `/returns`                                             |
-| 棚卸       | `/stocktakes`                                                                                      |
-| 購買       | `/departments`, `/budgets`, `/suppliers`, `/purchase-requests`, `/purchase-orders`, `/receipts`    |
-| 保守・運用 | `/maintenance`, `/incidents`, `/notifications`, `/dashboard`, `/search`, `/reports`, `/audit-logs` |
+| 領域       | API                                                                                                   |
+| ---------- | ----------------------------------------------------------------------------------------------------- |
+| 認証       | `/auth/login`, `/auth/logout`, `/auth/me`, `/auth/profile`, `/auth/password`, `/auth/access-requests` |
+| 管理       | `/admin/users`, `/admin/sessions`, `/admin/departments`, `/admin/access-requests`                     |
+| 機材       | `/assets`, `/asset-relations`, `/categories`, `/classification-rules`, `/labels`                      |
+| 場所・移動 | `/locations`, `/movements`                                                                            |
+| 案件・貸出 | `/projects`, `/reservations`, `/reservations/{reservationId}/assets`, `/checkouts`, `/returns`        |
+| 棚卸       | `/stocktakes`                                                                                         |
+| 購買       | `/departments`, `/budgets`, `/suppliers`, `/purchase-requests`, `/purchase-orders`, `/receipts`       |
+| 保守・運用 | `/maintenance`, `/incidents`, `/notifications`, `/dashboard`, `/search`, `/reports`, `/audit-logs`    |
 
 OpenAPI仕様を機械可読な正本とし、各APIの入力・成功応答・エラー応答を実装前に`openapi.yaml`へ定義する。
 
 QRラベルは`PUBLIC_APP_URL/?asset=CG-000001`形式でログイン必須のViewerを開く。`/labels/print`は実際に印刷ダイアログを開く直前に呼び出し、個体ごとの印刷者・印刷日時を追記する。
 
+## 持出・返却の確定操作
+
+- `GET /reservations/{reservationId}/assets`は、予約内の各個体と`checked_out_at`・`returned_at`を返す。持出・返却アプリはこれを使い、未持出・持出中・返却済みを個体単位で表示する。
+- `POST /checkouts`は予約済みまたは一部持出中の予約に対し、QRで読んだ個体だけを持出確定できる。未読取の予定個体は持出候補として残る。
+- `POST /returns`は読み取った個体をまとめて検品する。返却場所と状態は個体ごとに記録でき、一括設定を各個体へ適用できる。返却済みではない持出個体が0件になった予約は`returned`となり、持出中の予約一覧から除外する。
+
 ## 購買・予算の確定操作
 
+- `POST /suppliers`は購買管理権限を持つ利用者が、仕入先名、担当者名、連絡先、住所、備考を登録する。仕入先名は大文字・小文字を区別せず一意とする。
 - 導入申請の`planned_assets`は数量を持たず、導入予定の機材を一個体につき一行送る。サーバーは各行の見積額を合計して申請見積額を確定する。
 - `POST /purchase-requests/{requestId}/decision`は承認時に承認額を予算台帳へ予約し、却下時は予約しない。予算残額超過は409で拒否する。
 - `POST /purchase-orders`は承認済み申請だけを対象とし、承認額超過と同一申請への二重発注を409で拒否する。
@@ -44,6 +51,8 @@ QRラベルは`PUBLIC_APP_URL/?asset=CG-000001`形式でログイン必須のVie
 
 ## 運用・レポート
 
+- `GET /assets`は`query`、`status`、`category_id`で絞り込み、`sort`（`asset_code_asc`、`asset_code_desc`、`name_asc`、`name_desc`、`category_asc`、`location_asc`、`status_asc`）で並び替えできる。`page`と`page_size`でページングする。
+
 - `GET /dashboard`は期限超過の返却、未解消棚卸差異、保守中、破損・紛失、期限接近、未読通知と予算残額を集約する。
 - `GET /notifications`はログイン中の本人の通知だけを返し、`POST /notifications/{notificationId}/read`で既読にする。
 - `POST /notifications/refresh`はローカル開発・運用向けの返却期限通知生成であり、D1工程では同じサービスをCronから実行する。
@@ -52,8 +61,12 @@ QRラベルは`PUBLIC_APP_URL/?asset=CG-000001`形式でログイン必須のVie
 
 ## システム管理とバックアップ
 
-- 管理者は`PATCH /admin/users/{userId}`で利用者を有効化・停止できる。停止時はその利用者の有効セッションをすべて失効し、自分自身と最後の有効管理者は停止できない。
-- 管理者は`/admin/sessions`で有効セッションを確認し、個別に強制失効できる。監査閲覧者と管理者は`/reports/audit-logs`を参照できる。
+- ユーザーは必ず一つのロールを持つ。`POST /admin/users`は単一の`role`を受け取り、複数ロールの割当は受け付けない。ロール変更希望の承認時は既存ロールを置き換える。
+- 本人は`PATCH /auth/profile`で表示名を変更し、`POST /auth/password`で現在のパスワードを確認してからパスワードを変更できる。変更時は全セッションを失効する。
+- 本人は`POST /auth/access-requests`でロール・権限変更希望を理由付きで申請し、`GET /auth/access-requests`で状態を確認する。申請だけでは権限を変更しない。
+- 管理者は`PATCH /admin/users/{userId}`で利用者を有効化・停止できる。停止時はその利用者の有効なセッションをすべて失効し、自分自身と最後の有効管理者は停止できない。
+- 組織は本部・部門・チームの階層とし、ユーザーは複数所属と一つの主所属を持てる。部門設定は購買APIではなく`/admin/departments`で管理する。
+- 管理者は`/admin/sessions`で有効セッションを確認し、個別に強制失効できる。監査閲覧者と管理者は`/reports/audit-logs`を参照でき、`actor_user_id`、`action`、`from`、`to`（UTC ISO日時）で絞り込める。
 - SQLiteバックアップは`npm run db:backup --workspace backend -- --output <path>`、復元は`npm run db:restore --workspace backend -- --source <path> --confirm RESTORE`で行う。復元時は既存DBの事前バックアップを自動作成する。
 
 ## オフライン閲覧

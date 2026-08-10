@@ -20,6 +20,15 @@ interface Dashboard {
     destination: string;
     ends_at: string;
   }>;
+  asset_statuses: Array<{ status: string; count: number }>;
+  reservation_trend: Array<{ month: string; count: number }>;
+  company: {
+    active_users: number;
+    organization_units: number;
+    total_assets: number;
+    total_asset_value: number;
+    active_reservations: number;
+  };
 }
 interface Notification {
   id: number;
@@ -98,6 +107,18 @@ const cards = computed(() => [
   ["期限接近", dashboard.value?.cards.expiring_assets ?? 0, "保証・点検"],
   ["未読通知", dashboard.value?.cards.unread_notifications ?? 0, "通知"],
 ]);
+const maxReservationTrend = computed(() =>
+  Math.max(
+    ...(dashboard.value?.reservation_trend.map((item) => item.count) ?? [1]),
+    1,
+  ),
+);
+const maxAssetStatus = computed(() =>
+  Math.max(
+    ...(dashboard.value?.asset_statuses.map((item) => item.count) ?? [1]),
+    1,
+  ),
+);
 const yen = (value: number) => `${value.toLocaleString("ja-JP")}円`;
 const run = async (operation: () => Promise<void>) => {
   busy.value = true;
@@ -185,6 +206,57 @@ onMounted(() => run(load));
       ><button v-if="canExport" :disabled="!online" @click="downloadCsv">
         機材CSVを出力
       </button>
+    </div>
+    <div v-if="dashboard" class="company-overview">
+      <article>
+        <small>稼働ユーザー</small
+        ><strong>{{ dashboard.company.active_users }}</strong
+        ><span>{{ dashboard.company.organization_units }}組織</span>
+      </article>
+      <article>
+        <small>管理機材</small
+        ><strong>{{ dashboard.company.total_assets }}</strong
+        ><span>取得総額 {{ yen(dashboard.company.total_asset_value) }}</span>
+      </article>
+      <article>
+        <small>進行中の予約</small
+        ><strong>{{ dashboard.company.active_reservations }}</strong
+        ><span>予約済み・持出中・期限超過</span>
+      </article>
+    </div>
+    <div v-if="dashboard" class="dashboard-chart-grid">
+      <article class="panel">
+        <span class="eyebrow">ASSET PORTFOLIO</span>
+        <h2>機材状態の内訳</h2>
+        <div
+          v-for="item in dashboard.asset_statuses"
+          :key="item.status"
+          class="dashboard-bar"
+        >
+          <span>{{ item.status }}</span>
+          <div>
+            <i :style="{ width: `${(item.count / maxAssetStatus) * 100}%` }" />
+          </div>
+          <strong>{{ item.count }}</strong>
+        </div>
+      </article>
+      <article class="panel">
+        <span class="eyebrow">RESERVATION TREND</span>
+        <h2>月別予約件数</h2>
+        <div class="trend-bars">
+          <div v-for="item in dashboard.reservation_trend" :key="item.month">
+            <div>
+              <i
+                :style="{
+                  height: `${Math.max((item.count / maxReservationTrend) * 100, 8)}%`,
+                }"
+              />
+            </div>
+            <strong>{{ item.count }}</strong
+            ><small>{{ item.month.slice(5) }}月</small>
+          </div>
+        </div>
+      </article>
     </div>
     <div class="metric-grid">
       <article

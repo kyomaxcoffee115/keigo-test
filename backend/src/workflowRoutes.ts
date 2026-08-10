@@ -123,11 +123,11 @@ export const registerWorkflowRoutes = (app: Hono, database: AppDatabase) => {
         "FORBIDDEN",
         "この予約を持出確定する権限がありません。",
       );
-    if (reservation.status !== "reserved")
+    if (!["reserved", "checked_out"].includes(String(reservation.status)))
       throw new ApiError(
         409,
         "INVALID_RESERVATION_STATE",
-        "予約済みの予約だけ持出確定できます。",
+        "予約済みまたは一部持出中の予約だけ持出確定できます。",
       );
     const scannedCodes = codeList(body);
     const planned = database
@@ -137,16 +137,6 @@ export const registerWorkflowRoutes = (app: Hono, database: AppDatabase) => {
       )
       .all(reservationId) as Array<Record<string, unknown>>;
     const plannedCodes = new Set(planned.map((row) => String(row.asset_code)));
-    const missing = planned
-      .filter((row) => !scannedCodes.includes(String(row.asset_code)))
-      .map((row) => row.asset_code);
-    if (missing.length > 0)
-      throw new ApiError(
-        409,
-        "PLANNED_ASSETS_MISSING",
-        "予定された機材または付属品がすべて確認されていません。",
-        { asset_codes: missing.join(",") },
-      );
     const unplannedCodes = scannedCodes.filter(
       (code) => !plannedCodes.has(code),
     );

@@ -16,6 +16,7 @@ interface AssetDetail {
   location_name: string | null;
   category_name: string | null;
   notes: string;
+  parent: { asset_code: string; name: string; status: string } | null;
   children: Array<{ asset_code: string; name: string; status: string }>;
   timeline: Array<{
     movement_type: string;
@@ -24,7 +25,7 @@ interface AssetDetail {
   }>;
 }
 const props = defineProps<{ assetCode: string }>();
-const emit = defineEmits<{ close: [] }>();
+const emit = defineEmits<{ close: []; openAsset: [assetCode: string] }>();
 const asset = ref<AssetDetail | null>(null);
 const qrImage = ref("");
 const error = ref("");
@@ -86,15 +87,33 @@ onMounted(async () => {
           :alt="`${asset.asset_code}のQRコード`"
         />
       </div>
+      <div v-if="asset?.parent" class="asset-family">
+        <span class="eyebrow">PARENT ASSET</span>
+        <h3>所属セット</h3>
+        <button
+          type="button"
+          @click="emit('openAsset', asset.parent!.asset_code)"
+        >
+          <code>{{ asset.parent.asset_code }}</code>
+          <strong>{{ asset.parent.name }}</strong>
+          <span>{{ statusLabel(asset.parent.status) }}</span>
+        </button>
+      </div>
       <div v-if="asset?.children.length">
-        <h3>付属品</h3>
-        <ul>
-          <li v-for="child in asset.children" :key="child.asset_code">
-            <code>{{ child.asset_code }}</code> {{ child.name }}（{{
-              statusLabel(child.status)
-            }}）
-          </li>
-        </ul>
+        <span class="eyebrow">CHILD ASSETS</span>
+        <h3>セット付属品（{{ asset.children.length }}点）</h3>
+        <div class="asset-family-list">
+          <button
+            v-for="child in asset.children"
+            :key="child.asset_code"
+            type="button"
+            @click="emit('openAsset', child.asset_code)"
+          >
+            <code>{{ child.asset_code }}</code
+            ><strong>{{ child.name }}</strong
+            ><span>{{ statusLabel(child.status) }}</span>
+          </button>
+        </div>
       </div>
       <div v-if="asset?.timeline.length">
         <h3>移動履歴</h3>

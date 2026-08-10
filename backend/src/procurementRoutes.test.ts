@@ -53,8 +53,13 @@ const post = (path: string, body: unknown, idempotencyKey?: string) =>
   });
 
 const prepareMasterData = async () => {
-  const department = await post("/api/v1/departments", { name: "撮影技術部" });
-  const departmentId = Number((await department.json()).id);
+  const departmentId = Number(
+    database
+      .prepare(
+        "INSERT INTO departments (department_code, name, unit_type) VALUES ('TECH_CAMERA', '撮影技術部', 'department')",
+      )
+      .run().lastInsertRowid,
+  );
   const budget = await post("/api/v1/budgets", {
     fiscal_year: 2026,
     department_id: departmentId,
@@ -72,6 +77,29 @@ const prepareMasterData = async () => {
 };
 
 describe("procurement API", () => {
+  it("新規仕入先の連絡先を登録し、重複を拒否する", async () => {
+    const created = await post("/api/v1/suppliers", {
+      name: "CINEGU機材販売",
+      contact_name: "調達 窓口",
+      contact_details: "03-1234-5678 / sales@example.test",
+      address: "東京都港区テスト1-2-3",
+      notes: "月末締め翌月末払い",
+    });
+    expect(created.status).toBe(201);
+    expect(await created.json()).toMatchObject({
+      name: "CINEGU機材販売",
+      contact_name: "調達 窓口",
+      contact_details: "03-1234-5678 / sales@example.test",
+    });
+    const duplicate = await post("/api/v1/suppliers", {
+      name: "cinegu機材販売",
+    });
+    expect(duplicate.status).toBe(409);
+    expect(await duplicate.json()).toMatchObject({
+      error: { code: "SUPPLIER_EXISTS" },
+    });
+  });
+
   it("個体ごとの申請から承認・発注・分納・機材ID発行まで予算と整合する", async () => {
     const { budgetId, supplierId } = await prepareMasterData();
     const submitted = await post("/api/v1/purchase-requests", {

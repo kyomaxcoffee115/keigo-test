@@ -9,13 +9,42 @@ export const statusLabel = (status: string): string =>
     disposed: "廃棄",
   })[status] ?? status;
 
-export const avatarEmoji = (avatarKey: string): string =>
+export const roleIcon = (roles: string[]): string =>
+  roles.includes("admin")
+    ? "🛡️"
+    : roles.includes("asset_manager")
+      ? "🎬"
+      : roles.includes("purchaser_approver")
+        ? "💼"
+        : roles.includes("auditor")
+          ? "🔎"
+          : "👤";
+
+export const roleIconFor = (role: string): string =>
   ({
-    cat: "🐈",
-    dog: "🐕",
-    rabbit: "🐇",
-    fox: "🦊",
-    bear: "🐻",
-    penguin: "🐧",
-    chicken: "🐔",
-  })[avatarKey] ?? "🐾";
+    admin: "🛡️",
+    asset_manager: "🎬",
+    purchaser_approver: "💼",
+    auditor: "🔎",
+    user: "👤",
+  })[role] ?? "👤";
+
+export const roleLabelFor = (role: string): string =>
+  ({
+    admin: "システム管理者",
+    asset_manager: "機材管理者",
+    purchaser_approver: "購買・承認者",
+    auditor: "監査閲覧者",
+    user: "一般利用者",
+  })[role] ?? role;
+
+export const roleLabel = (roles: string[]): string =>
+  roles.includes("admin")
+    ? "システム管理者"
+    : roles.includes("asset_manager")
+      ? "機材管理者"
+      : roles.includes("purchaser_approver")
+        ? "購買・承認者"
+        : roles.includes("auditor")
+          ? "監査閲覧者"
+          : "一般利用者";

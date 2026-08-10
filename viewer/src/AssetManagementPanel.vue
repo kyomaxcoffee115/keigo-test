@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from "vue";
+import { computed, onMounted, reactive, ref } from "vue";
 
 import { apiPost, apiRequest } from "./api.js";
+import QrScanner from "./QrScanner.vue";
 
 defineProps<{ online: boolean }>();
 const emit = defineEmits<{ saved: [] }>();
@@ -21,16 +22,34 @@ interface AssetDetail {
   location_id: number;
   notes: string;
   version: number;
+  parent?: { asset_code: string; name: string } | null;
+}
+interface AssetOption {
+  id: number;
+  asset_code: string;
+  name: string;
+  manufacturer: string;
+  model_number: string;
 }
 
 const locations = ref<Location[]>([]);
+const assets = ref<AssetOption[]>([]);
 const mode = ref<"create" | "edit">("create");
 const editCode = ref("");
 const parentCode = ref("");
 const childCode = ref("");
+const createParentCode = ref("");
+const scannerTarget = ref<"edit" | "create_parent" | "parent" | "child" | null>(
+  null,
+);
 const busy = ref(false);
 const message = ref("");
 const error = ref("");
+const selectedParent = computed(() =>
+  assets.value.find(
+    (asset) => asset.asset_code === createParentCode.value.trim().toUpperCase(),
+  ),
+);
 const form = reactive({
   id: 0,
   asset_code: "",
@@ -82,6 +101,8 @@ const loadAsset = () =>
       serial_number: asset.serial_number ?? "",
       change_reason: "",
     });
+    parentCode.value = asset.parent?.asset_code ?? "";
+    childCode.value = asset.asset_code;
     mode.value = "edit";
   });
 const save = () =>
@@ -98,7 +119,17 @@ const save = () =>
     };
     if (mode.value === "create") {
       const created = await apiPost<AssetDetail>("/api/v1/assets", body);
+      if (createParentCode.value) {
+        const parent = await apiRequest<AssetDetail>(
+          `/api/v1/assets/by-code/${createParentCode.value.trim().toUpperCase()}`,
+        );
+        await apiPost("/api/v1/asset-relations", {
+          parent_asset_id: parent.id,
+          child_asset_id: created.id,
+        });
+      }
       message.value = `${created.asset_code}を登録しました。`;
+      createParentCode.value = "";
       clear();
     } else {
       const updated = await apiRequest<AssetDetail>(
@@ -140,8 +171,26 @@ const createRelation = () =>
     parentCode.value = "";
     childCode.value = "";
   });
+const applyScan = (assetCode: string) => {
+  if (scannerTarget.value === "edit") {
+    editCode.value = assetCode;
+    void loadAsset();
+  } else if (scannerTarget.value === "create_parent") {
+    createParentCode.value = assetCode;
+  } else if (scannerTarget.value === "parent") {
+    parentCode.value = assetCode;
+  } else if (scannerTarget.value === "child") {
+    childCode.value = assetCode;
+  }
+  scannerTarget.value = null;
+};
 onMounted(async () => {
-  locations.value = await apiRequest<Location[]>("/api/v1/locations");
+  const [locationRows, assetPage] = await Promise.all([
+    apiRequest<Location[]>("/api/v1/locations"),
+    apiRequest<{ items: AssetOption[] }>("/api/v1/assets?page_size=100"),
+  ]);
+  locations.value = locationRows;
+  assets.value = assetPage.items;
 });
 </script>
 
@@ -170,11 +219,12 @@ onMounted(async () => {
           </button>
         </div>
         <div v-if="mode === 'edit'" class="inline-form">
-          <input v-model="editCode" placeholder="CG-000001" /><button
-            @click="loadAsset"
-          >
-            読み込む
-          </button>
+          <input
+            v-model="editCode"
+            list="asset-options"
+            placeholder="機材ID・名称から選択"
+          /><button @click="loadAsset">読み込む</button
+          ><button type="button" @click="scannerTarget = 'edit'">QR読取</button>
         </div>
         <form @submit.prevent="save">
           <label
@@ -219,6 +269,23 @@ onMounted(async () => {
               v-model="form.change_reason"
               required
               maxlength="300" /></label
+          ><label v-if="mode === 'create'"
+            >所属する親機材（任意）
+            <div class="input-with-action">
+              <input
+                v-model="createParentCode"
+                list="asset-options"
+                placeholder="機材IDまたは名称で候補を選択"
+              /><button type="button" @click="scannerTarget = 'create_parent'">
+                QR読取
+              </button>
+            </div>
+            <small v-if="selectedParent"
+              >{{ selectedParent.name }} / {{ selectedParent.manufacturer }}
+              {{ selectedParent.model_number }}</small
+            ><small v-else
+              >空欄なら単独機材です。付属品にも独立した機材IDが発行されます。</small
+            ></label
           ><button class="primary" :disabled="busy || !online">
             {{ mode === "create" ? "個体IDを発行して登録" : "変更を保存" }}
           </button>
@@ -230,12 +297,31 @@ onMounted(async () => {
         <p>
           付属品にも独立した機材IDが必要です。循環や二重所属は自動的に拒否されます。
         </p>
+        <p>
+          セット本体を「親」、単独IDを持つ同梱物を「子」として、候補またはQRから選択します。
+        </p>
         <label
-          >親機材ID<input v-model="parentCode" placeholder="CG-000001" /></label
+          >親機材
+          <div class="input-with-action">
+            <input
+              v-model="parentCode"
+              list="asset-options"
+              placeholder="ID・名称・型番で選択"
+            /><button type="button" @click="scannerTarget = 'parent'">
+              QR読取
+            </button>
+          </div></label
         ><label
-          >子機材・付属品ID<input
-            v-model="childCode"
-            placeholder="CG-000002" /></label
+          >子機材・付属品
+          <div class="input-with-action">
+            <input
+              v-model="childCode"
+              list="asset-options"
+              placeholder="ID・名称・型番で選択"
+            /><button type="button" @click="scannerTarget = 'child'">
+              QR読取
+            </button>
+          </div></label
         ><button
           class="primary"
           :disabled="busy || !online"
@@ -245,5 +331,15 @@ onMounted(async () => {
         </button>
       </article>
     </div>
+    <datalist id="asset-options">
+      <option v-for="asset in assets" :key="asset.id" :value="asset.asset_code">
+        {{ asset.name }} / {{ asset.manufacturer }} {{ asset.model_number }}
+      </option>
+    </datalist>
+    <QrScanner
+      v-if="scannerTarget"
+      @scanned="applyScan"
+      @close="scannerTarget = null"
+    />
   </section>
 </template>

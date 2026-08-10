@@ -16,7 +16,7 @@ try {
   const { hash, salt } = await hashPassword("E2E-test-password-123");
   const user = database
     .prepare(
-      "INSERT INTO users (user_id, display_name, password_hash, password_salt, avatar_key) VALUES ('e2e.admin', 'E2E管理者', ?, ?, 'chicken')",
+      "INSERT INTO users (user_id, display_name, password_hash, password_salt) VALUES ('e2e.admin', 'E2E管理者', ?, ?)",
     )
     .run(hash, salt);
   database

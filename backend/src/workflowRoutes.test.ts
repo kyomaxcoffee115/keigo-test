@@ -66,7 +66,7 @@ const addAsset = (code: string, name: string, locationId = 1) =>
   );
 
 describe("持出と返却", () => {
-  it("付属品不足を拒否し、一部返却と冪等再送を個体単位で扱う", async () => {
+  it("QR想定の個体ごとの持出と、一部返却・冪等再送を扱う", async () => {
     const parentId = addAsset("CG-000001", "カメラ");
     const childId = addAsset("CG-000002", "バッテリー");
     database
@@ -101,22 +101,31 @@ describe("持出と返却", () => {
     addReserved.run(reservationId, parentId);
     addReserved.run(reservationId, childId);
 
-    const missingChild = await jsonPost(
+    const firstCheckout = await jsonPost(
       "/api/v1/checkouts",
       { reservation_id: reservationId, asset_codes: ["CG-000001"] },
       "checkout-missing-child-001",
     );
-    expect(missingChild.status).toBe(409);
-    expect(await missingChild.json()).toMatchObject({
-      error: { code: "PLANNED_ASSETS_MISSING" },
+    expect(firstCheckout.status).toBe(201);
+    const beforeSecondCheckout = await request(
+      `/api/v1/reservations/${reservationId}/assets`,
+    );
+    expect(await beforeSecondCheckout.json()).toMatchObject({
+      items: expect.arrayContaining([
+        expect.objectContaining({
+          asset_code: "CG-000001",
+          checked_out_at: expect.any(String),
+        }),
+        expect.objectContaining({
+          asset_code: "CG-000002",
+          checked_out_at: null,
+        }),
+      ]),
     });
 
     const checkout = await jsonPost(
       "/api/v1/checkouts",
-      {
-        reservation_id: reservationId,
-        asset_codes: ["CG-000001", "CG-000002"],
-      },
+      { reservation_id: reservationId, asset_codes: ["CG-000002"] },
       "checkout-complete-0001",
     );
     expect(checkout.status).toBe(201);

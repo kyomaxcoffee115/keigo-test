@@ -1,6 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
-import { avatarEmoji, statusLabel } from "./presentation.js";
+import {
+  roleIcon,
+  roleLabel as roleName,
+  statusLabel,
+} from "./presentation.js";
 import type { AppId } from "./appCatalog.js";
 import AppCatalogView from "./AppCatalogView.vue";
 import AssetDetailModal from "./AssetDetailModal.vue";
@@ -15,6 +19,10 @@ import ProcurementPanel from "./ProcurementPanel.vue";
 import ReservationPanel from "./ReservationPanel.vue";
 import SideMenu from "./SideMenu.vue";
 import WorkflowPanel from "./WorkflowPanel.vue";
+import UserProfilePanel from "./UserProfilePanel.vue";
+import { categoryArtwork } from "./categoryArt.js";
+import CheckoutPanel from "./CheckoutPanel.vue";
+import ReturnPanel from "./ReturnPanel.vue";
 
 interface Asset {
   id: number;
@@ -22,31 +30,59 @@ interface Asset {
   name: string;
   manufacturer: string;
   model_number: string;
+  category_name: string | null;
   status: string;
   location_name: string | null;
+  parent_asset_code: string | null;
+  parent_asset_name: string | null;
+  child_count: number;
 }
 interface AssetPage {
   items: Asset[];
   total: number;
+  page: number;
+  total_pages: number;
+}
+interface Category {
+  id: number;
+  name: string;
 }
 interface SavedSearch {
   id: number;
   name: string;
-  filters: { query: string; status: string };
+  filters: { query: string; status: string; category_id?: string };
+}
+interface AuthenticatedUser {
+  id: number;
+  user_id: string;
+  display_name: string;
+  roles: string[];
+  permissions: string[];
+  departments: Array<{
+    id: number;
+    department_code: string;
+    name: string;
+    unit_type: string;
+    is_primary: boolean;
+  }>;
 }
 
 const assets = ref<Asset[]>([]);
 const query = ref("");
 const assetStatus = ref("");
+const assetCategoryId = ref("");
+const assetSort = ref("asset_code_asc");
+const assetPageSize = ref(30);
+const assetPage = ref(1);
+const assetTotal = ref(0);
+const assetTotalPages = ref(1);
+const assetView = ref<"cards" | "list">("cards");
+const categories = ref<Category[]>([]);
 const savedSearches = ref<SavedSearch[]>([]);
 const selectedSavedSearchId = ref<number | null>(null);
 const loading = ref(false);
 const error = ref("");
-const user = ref<{
-  display_name: string;
-  roles: string[];
-  avatar_key: string;
-} | null>(null);
+const user = ref<AuthenticatedUser | null>(null);
 const loginUserId = ref("");
 const loginPassword = ref("");
 const loginError = ref("");
@@ -56,12 +92,9 @@ const scannerOpen = ref(false);
 const detailAssetCode = ref("");
 const labelAssetIds = ref<number[]>([]);
 const selectedAssetIds = ref<number[]>([]);
-const roleLabel = computed(() =>
-  user.value?.roles.includes("admin")
-    ? "管理者"
-    : user.value
-      ? "利用者"
-      : "未ログイン",
+const profileOpen = ref(false);
+const currentRoleLabel = computed(() =>
+  user.value ? roleName(user.value.roles) : "未ログイン",
 );
 
 const request = async <T,>(path: string): Promise<T> => {
@@ -84,6 +117,11 @@ const primeOfflineData = async () => {
 const loadSavedSearches = async () => {
   savedSearches.value = (
     await request<{ items: SavedSearch[] }>("/api/v1/saved-searches")
+  ).items;
+};
+const loadCategories = async () => {
+  categories.value = (
+    await request<{ items: Category[] }>("/api/v1/categories")
   ).items;
 };
 const login = async () => {
@@ -109,15 +147,10 @@ const login = async () => {
             : "ログインできませんでした。"),
       );
     }
-    user.value = (
-      (await response.json()) as {
-        user: { display_name: string; roles: string[]; avatar_key: string };
-      }
-    ).user;
+    user.value = ((await response.json()) as { user: AuthenticatedUser }).user;
     activeView.value = "apps";
     loginPassword.value = "";
-    await load();
-    await loadSavedSearches();
+    await Promise.all([load(), loadSavedSearches(), loadCategories()]);
     await primeOfflineData();
     const requestedAsset = new URLSearchParams(window.location.search)
       .get("asset")
@@ -141,18 +174,23 @@ const logout = async () => {
     type: "CLEAR_PRIVATE_CACHE",
   });
   user.value = null;
+  profileOpen.value = false;
   activeView.value = "apps";
   assets.value = [];
   error.value = "";
 };
-const load = async () => {
+const load = async (requestedPage = assetPage.value) => {
   loading.value = true;
   error.value = "";
   try {
+    assetPage.value = requestedPage;
     const page = await request<AssetPage>(
-      `/api/v1/assets?query=${encodeURIComponent(query.value)}&status=${encodeURIComponent(assetStatus.value)}`,
+      `/api/v1/assets?query=${encodeURIComponent(query.value)}&status=${encodeURIComponent(assetStatus.value)}&category_id=${encodeURIComponent(assetCategoryId.value)}&sort=${encodeURIComponent(assetSort.value)}&page=${assetPage.value}&page_size=${assetPageSize.value}`,
     );
     assets.value = page.items;
+    assetTotal.value = page.total;
+    assetPage.value = page.page;
+    assetTotalPages.value = page.total_pages;
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : "通信エラーです。";
   } finally {
@@ -169,7 +207,11 @@ const saveSearch = async () => {
       credentials: "include",
       body: JSON.stringify({
         name,
-        filters: { query: query.value, status: assetStatus.value },
+        filters: {
+          query: query.value,
+          status: assetStatus.value,
+          category_id: assetCategoryId.value,
+        },
       }),
     });
     if (!response.ok) throw new Error("検索条件を保存できませんでした。");
@@ -186,8 +228,11 @@ const applySavedSearch = async (id: number | null) => {
   if (!item) return;
   query.value = item.filters.query;
   assetStatus.value = item.filters.status;
-  await load();
+  assetCategoryId.value = item.filters.category_id ?? "";
+  await load(1);
 };
+const applyAssetFilters = () => load(1);
+const setAssetPageSize = () => load(1);
 const onSavedSearchChange = async (event: Event) => {
   const value = Number((event.target as HTMLSelectElement).value);
   selectedSavedSearchId.value = value || null;
@@ -239,12 +284,9 @@ onMounted(async () => {
   });
   try {
     user.value = (
-      await request<{
-        user: { display_name: string; roles: string[]; avatar_key: string };
-      }>("/api/v1/auth/me")
+      await request<{ user: AuthenticatedUser }>("/api/v1/auth/me")
     ).user;
-    await load();
-    await loadSavedSearches();
+    await Promise.all([load(), loadSavedSearches(), loadCategories()]);
     await primeOfflineData();
     const assetCode = new URLSearchParams(window.location.search)
       .get("asset")
@@ -291,6 +333,7 @@ onMounted(async () => {
       <SideMenu
         :active-app="activeView"
         :roles="user.roles"
+        :permissions="user.permissions"
         @select="activeView = $event"
       />
       <section class="workspace-main">
@@ -302,14 +345,22 @@ onMounted(async () => {
           <div class="account">
             <span :class="{ offline: !online }">{{
               online ? "ONLINE" : "OFFLINE"
-            }}</span
-            ><strong>{{
-              user
-                ? `${avatarEmoji(user.avatar_key)} ${user.display_name}`
-                : "ログインが必要です"
-            }}</strong
-            ><small>{{ roleLabel }}</small
-            ><button type="button" class="logout" @click="logout">
+            }}</span>
+            <button
+              type="button"
+              class="account-profile"
+              aria-label="自分のユーザー情報を開く"
+              @click="profileOpen = true"
+            >
+              <span class="role-avatar role-avatar--small" aria-hidden="true">{{
+                roleIcon(user.roles)
+              }}</span>
+              <span
+                ><strong>{{ user.display_name }}</strong
+                ><small>{{ currentRoleLabel }}</small></span
+              >
+            </button>
+            <button type="button" class="logout" @click="logout">
               ログアウト
             </button>
           </div>
@@ -317,6 +368,7 @@ onMounted(async () => {
         <AppCatalogView
           v-if="activeView === 'apps'"
           :roles="user.roles"
+          :permissions="user.permissions"
           @select="activeView = $event"
         />
         <section v-if="user && activeView === 'assets'" class="hero">
@@ -343,7 +395,7 @@ onMounted(async () => {
               <span class="eyebrow">ASSETS</span>
               <h2>機材一覧</h2>
             </div>
-            <form @submit.prevent="load">
+            <form @submit.prevent="applyAssetFilters">
               <input
                 v-model="query"
                 type="search"
@@ -355,6 +407,19 @@ onMounted(async () => {
                 <option value="maintenance">修理・点検中</option>
                 <option value="damaged">破損</option>
                 <option value="lost">紛失</option></select
+              ><select
+                v-model="assetCategoryId"
+                aria-label="カテゴリで絞り込み"
+              >
+                <option value="">すべてのカテゴリ</option>
+                <option
+                  v-for="category in categories"
+                  :key="category.id"
+                  :value="category.id"
+                >
+                  {{ category.name }}
+                </option>
+              </select>
               ><button type="submit">検索</button>
             </form>
             <div class="saved-searches">
@@ -385,6 +450,46 @@ onMounted(async () => {
               </button>
             </div>
           </div>
+          <div class="asset-list-options">
+            <div class="view-switch" aria-label="一覧表示形式">
+              <button
+                type="button"
+                :class="{ active: assetView === 'cards' }"
+                :aria-pressed="assetView === 'cards'"
+                @click="assetView = 'cards'"
+              >
+                カード
+              </button>
+              <button
+                type="button"
+                :class="{ active: assetView === 'list' }"
+                :aria-pressed="assetView === 'list'"
+                @click="assetView = 'list'"
+              >
+                リスト
+              </button>
+            </div>
+            <label
+              >並び順
+              <select v-model="assetSort" @change="applyAssetFilters">
+                <option value="asset_code_asc">機材ID（昇順）</option>
+                <option value="asset_code_desc">機材ID（降順）</option>
+                <option value="name_asc">名称（昇順）</option>
+                <option value="name_desc">名称（降順）</option>
+                <option value="category_asc">カテゴリ順</option>
+                <option value="location_asc">場所順</option>
+                <option value="status_asc">状態順</option>
+              </select></label
+            ><label
+              >表示数
+              <select v-model.number="assetPageSize" @change="setAssetPageSize">
+                <option :value="12">12件</option>
+                <option :value="30">30件</option>
+                <option :value="50">50件</option>
+                <option :value="100">100件</option>
+              </select></label
+            ><span>{{ assetTotal }}件中 {{ assets.length }}件を表示</span>
+          </div>
           <div class="selection-actions">
             <span>{{ selectedAssetIds.length }}件選択中</span
             ><button
@@ -400,13 +505,20 @@ onMounted(async () => {
           <p v-else-if="assets.length === 0" class="message">
             表示する機材がありません。
           </p>
-          <div v-else class="asset-grid">
+          <div v-else-if="assetView === 'cards'" class="asset-grid">
             <article
               v-for="asset in assets"
               :key="asset.id"
               class="asset-card"
               @dblclick="showAsset(asset.asset_code)"
             >
+              <span
+                class="asset-card__watermark"
+                aria-hidden="true"
+                :style="{
+                  backgroundImage: `url('${categoryArtwork(asset.category_name)}')`,
+                }"
+              ></span>
               <div>
                 <label
                   class="asset-select"
@@ -427,9 +539,96 @@ onMounted(async () => {
               </div>
               <h3>{{ asset.name }}</h3>
               <p>{{ asset.manufacturer }} / {{ asset.model_number }}</p>
+              <p v-if="asset.parent_asset_code" class="asset-relation">
+                ↳ {{ asset.parent_asset_code }}
+                {{ asset.parent_asset_name }} の付属品
+              </p>
+              <p
+                v-else-if="asset.child_count"
+                class="asset-relation asset-relation--parent"
+              >
+                セット親機材 · 付属品 {{ asset.child_count }}点
+              </p>
               <footer>{{ asset.location_name ?? "場所未設定" }}</footer>
             </article>
           </div>
+          <div v-else class="asset-table-wrap">
+            <table class="asset-table">
+              <thead>
+                <tr>
+                  <th scope="col">選択</th>
+                  <th scope="col">機材ID</th>
+                  <th scope="col">名称</th>
+                  <th scope="col">カテゴリ</th>
+                  <th scope="col">状態</th>
+                  <th scope="col">場所・親子関係</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="asset in assets" :key="asset.id">
+                  <td>
+                    <input
+                      v-model="selectedAssetIds"
+                      type="checkbox"
+                      :value="asset.id"
+                      :aria-label="`${asset.asset_code}を選択`"
+                    />
+                  </td>
+                  <td>
+                    <button
+                      class="asset-code"
+                      type="button"
+                      @click="showAsset(asset.asset_code)"
+                    >
+                      {{ asset.asset_code }}
+                    </button>
+                  </td>
+                  <td>
+                    <strong>{{ asset.name }}</strong
+                    ><small
+                      >{{ asset.manufacturer }} /
+                      {{ asset.model_number }}</small
+                    >
+                  </td>
+                  <td>{{ asset.category_name ?? "未分類" }}</td>
+                  <td>
+                    <span class="status" :class="`status--${asset.status}`">{{
+                      statusLabel(asset.status)
+                    }}</span>
+                  </td>
+                  <td>
+                    {{ asset.location_name ?? "場所未設定" }}
+                    <small v-if="asset.parent_asset_code"
+                      >付属品: {{ asset.parent_asset_code }}</small
+                    ><small v-else-if="asset.child_count"
+                      >付属品 {{ asset.child_count }}点</small
+                    >
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <nav
+            v-if="assetTotalPages > 1"
+            class="pagination"
+            aria-label="機材一覧のページ"
+          >
+            <button
+              type="button"
+              :disabled="assetPage <= 1 || loading"
+              @click="load(assetPage - 1)"
+            >
+              前へ
+            </button>
+            <span>{{ assetPage }} / {{ assetTotalPages }} ページ</span>
+            <button
+              type="button"
+              :disabled="assetPage >= assetTotalPages || loading"
+              @click="load(assetPage + 1)"
+            >
+              次へ
+            </button>
+          </nav>
         </section>
         <AssetManagementPanel
           v-if="activeView === 'asset_management'"
@@ -440,14 +639,27 @@ onMounted(async () => {
           v-if="activeView === 'reservations'"
           :online="online"
         />
-        <WorkflowPanel
-          v-if="user && activeView === 'workflows'"
+        <CheckoutPanel
+          v-if="user && activeView === 'checkouts'"
           :online="online"
+        />
+        <ReturnPanel v-if="user && activeView === 'returns'" :online="online" />
+        <WorkflowPanel
+          v-if="user && activeView === 'stocktakes'"
+          :online="online"
+          mode="stocktake"
         />
         <ProcurementPanel
           v-if="activeView === 'procurement'"
           :online="online"
-          :roles="user.roles"
+          :permissions="user.permissions"
+          mode="procurement"
+        />
+        <ProcurementPanel
+          v-if="activeView === 'budgets'"
+          :online="online"
+          :permissions="user.permissions"
+          mode="budgets"
         />
         <MaintenancePanel
           v-if="activeView === 'maintenance'"
@@ -474,13 +686,23 @@ onMounted(async () => {
     />
     <AssetDetailModal
       v-if="detailAssetCode"
+      :key="detailAssetCode"
       :asset-code="detailAssetCode"
       @close="closeAsset"
+      @open-asset="showAsset"
     />
     <LabelPrintView
       v-if="labelAssetIds.length"
       :asset-ids="labelAssetIds"
       @close="labelAssetIds = []"
+    />
+    <UserProfilePanel
+      v-if="user && profileOpen"
+      :user="user"
+      :online="online"
+      @close="profileOpen = false"
+      @updated="user = $event"
+      @password-changed="logout"
     />
   </main>
 </template>

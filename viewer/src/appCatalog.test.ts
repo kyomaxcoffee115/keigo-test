@@ -11,9 +11,12 @@ describe("アプリ一覧", () => {
     ).toEqual([
       "assets",
       "asset_management",
-      "workflows",
       "reservations",
+      "checkouts",
+      "returns",
+      "stocktakes",
       "procurement",
+      "budgets",
       "maintenance",
       "operations",
       "reports",

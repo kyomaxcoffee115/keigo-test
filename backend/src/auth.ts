@@ -25,7 +25,14 @@ export interface CurrentUser {
   user_id: string;
   display_name: string;
   roles: RoleCode[];
-  avatar_key: string;
+  permissions: string[];
+  departments: Array<{
+    id: number;
+    department_code: string;
+    name: string;
+    unit_type: string;
+    is_primary: boolean;
+  }>;
 }
 
 const now = () => new Date().toISOString();
@@ -89,6 +96,36 @@ const rolesFor = (database: AppDatabase, userId: number): RoleCode[] =>
     .all(userId)
     .map((row: Record<string, unknown>) => String(row.role_code) as RoleCode);
 
+const permissionsFor = (database: AppDatabase, userId: number): string[] =>
+  database
+    .prepare(
+      `SELECT permission_code FROM (
+         SELECT rp.permission_code FROM user_roles ur
+         JOIN role_permissions rp ON rp.role_code = ur.role_code WHERE ur.user_id = ?
+         UNION
+         SELECT up.permission_code FROM user_permissions up WHERE up.user_id = ?
+       ) ORDER BY permission_code`,
+    )
+    .all(userId, userId)
+    .map((row: Record<string, unknown>) => String(row.permission_code));
+
+const departmentsFor = (database: AppDatabase, userId: number) =>
+  database
+    .prepare(
+      `SELECT d.id, d.department_code, d.name, d.unit_type, ud.is_primary
+       FROM user_departments ud JOIN departments d ON d.id = ud.department_id
+       WHERE ud.user_id = ? AND d.archived_at IS NULL
+       ORDER BY ud.is_primary DESC, d.name`,
+    )
+    .all(userId)
+    .map((row: Record<string, unknown>) => ({
+      id: Number(row.id),
+      department_code: String(row.department_code),
+      name: String(row.name),
+      unit_type: String(row.unit_type),
+      is_primary: Boolean(row.is_primary),
+    }));
+
 const serializeUser = (
   database: AppDatabase,
   row: Record<string, unknown>,
@@ -96,8 +133,9 @@ const serializeUser = (
   id: Number(row.id),
   user_id: String(row.user_id),
   display_name: String(row.display_name),
-  avatar_key: String(row.avatar_key),
   roles: rolesFor(database, Number(row.id)),
+  permissions: permissionsFor(database, Number(row.id)),
+  departments: departmentsFor(database, Number(row.id)),
 });
 
 export const currentUser = (
@@ -108,7 +146,7 @@ export const currentUser = (
   if (!token) return undefined;
   const row = database
     .prepare(
-      `SELECT u.id, u.user_id, u.display_name, u.avatar_key FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ? AND s.revoked_at IS NULL AND u.status = 'active'`,
+      `SELECT u.id, u.user_id, u.display_name FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ? AND s.revoked_at IS NULL AND u.status = 'active'`,
     )
     .get(hashToken(token), now()) as Record<string, unknown> | undefined;
   return row ? serializeUser(database, row) : undefined;
@@ -130,6 +168,17 @@ export const requireAnyRole = (
 ) => {
   const user = requireUser(database, cookieHeader);
   if (!user.roles.some((role) => roles.includes(role)))
+    throw new ApiError(403, "FORBIDDEN", "この操作を行う権限がありません。");
+  return user;
+};
+
+export const requirePermission = (
+  database: AppDatabase,
+  cookieHeader: string | undefined,
+  permission: string,
+) => {
+  const user = requireUser(database, cookieHeader);
+  if (!user.permissions.includes(permission))
     throw new ApiError(403, "FORBIDDEN", "この操作を行う権限がありません。");
   return user;
 };

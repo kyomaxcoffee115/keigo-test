@@ -27,12 +27,12 @@ WSL2: Vite / Vue :5173
 WSL2: Hono API :3000
 ```
 
-## 検証済みの現行構成
+## 通常時の安全な構成
 
 - 実行環境は `microsoft-standard-WSL2` であることを確認済みです。
-- Viewerは `0.0.0.0:5173` で待受する設定です。
+- Viewerは既定で `127.0.0.1:5173` にだけ待受し、LANには公開しません。
 - Viteの `/api` プロキシ先は `http://127.0.0.1:3000` です。
-- バックエンドは開発時に、同一プライベートLANからのVite送信元（`10.x.x.x`、`172.16–31.x.x`、`192.168.x.x` の `:5173`）を許可します。本番モードでは許可しません。
+- バックエンドは既定で `localhost:5173` と `127.0.0.1:5173` だけを送信元として許可します。
 
 Windowsの実際のファイアウォール規則や `portproxy` の内容はWSL2から読み出せません。下記のPowerShell確認コマンドで、Windows上で確認してください。
 
@@ -50,7 +50,21 @@ cd /home/kyo/workspace/keigo-test
 npm run dev:viewer
 ```
 
-Viewerに `--host` を追加する必要はありません。設定ファイルで全ネットワークインターフェースへの待受を指定済みです。
+## LAN検証時だけの一時的な起動方法
+
+LAN検証を再度行うときだけ、WindowsのLAN IPを `192.168.1.20` と読み替え、次のように起動します。検証後は両サーバーを停止し、通常の起動方法へ戻してください。
+
+```bash
+cd /home/kyo/workspace/keigo-test
+FRONTEND_ORIGIN=http://192.168.1.20:5173 npm run dev:backend
+```
+
+```bash
+cd /home/kyo/workspace/keigo-test
+npm run dev --workspace viewer -- --host 0.0.0.0
+```
+
+このときだけ、下記のWindows側設定を行います。
 
 ## Windows側の設定（WSL2 NAT構成の場合）
 

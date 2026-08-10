@@ -1,6 +1,11 @@
 import type { Hono } from "hono";
 
-import { audit, requireAnyRole, requireUser } from "./auth.js";
+import {
+  audit,
+  requireAnyRole,
+  requirePermission,
+  requireUser,
+} from "./auth.js";
 import type { AppDatabase } from "./database.js";
 import { ApiError, positiveId } from "./errors.js";
 
@@ -23,6 +28,13 @@ const text = (body: Body, key: string, max = 200) => {
   const value = body[key];
   if (typeof value !== "string" || !value.trim() || value.trim().length > max)
     throw new ApiError(400, "VALIDATION_ERROR", `${key}を入力してください。`);
+  return value.trim();
+};
+const optionalText = (body: Body, key: string, max = 2000) => {
+  const value = body[key];
+  if (value === undefined || value === null) return "";
+  if (typeof value !== "string" || value.trim().length > max)
+    throw new ApiError(400, "VALIDATION_ERROR", `${key}が正しくありません。`);
   return value.trim();
 };
 const money = (value: unknown, key: string, allowZero = false) => {
@@ -77,6 +89,7 @@ const budgetRow = (database: AppDatabase, id: number) =>
   database
     .prepare(
       `SELECT b.id, b.fiscal_year, b.department_id, d.name AS department_name, b.project_id, b.name, b.amount, b.starts_on, b.ends_on, b.version,
+      b.comparison_group, b.cost_category, b.parameters_json,
   COALESCE(SUM(CASE WHEN bl.entry_type = 'reserve' THEN bl.amount WHEN bl.entry_type = 'release' THEN -bl.amount ELSE 0 END), 0) AS reserved_amount,
   COALESCE(SUM(CASE WHEN bl.entry_type = 'spend' THEN bl.amount ELSE 0 END), 0) AS spent_amount,
   b.amount - COALESCE(SUM(CASE WHEN bl.entry_type = 'reserve' THEN bl.amount WHEN bl.entry_type = 'release' THEN -bl.amount ELSE 0 END), 0) - COALESCE(SUM(CASE WHEN bl.entry_type = 'spend' THEN bl.amount ELSE 0 END), 0) AS remaining_amount
@@ -122,7 +135,7 @@ export const registerProcurementRoutes = (app: Hono, database: AppDatabase) => {
     return context.json(
       database
         .prepare(
-          "SELECT id, name FROM departments WHERE archived_at IS NULL ORDER BY name",
+          "SELECT id, department_code, name, unit_type, parent_id, version FROM departments WHERE archived_at IS NULL ORDER BY department_code, name",
         )
         .all(),
     );
@@ -130,13 +143,45 @@ export const registerProcurementRoutes = (app: Hono, database: AppDatabase) => {
   app.post("/api/v1/departments", async (context) => {
     const user = requireAnyRole(database, context.req.header("Cookie"), [
       "admin",
-      "purchaser_approver",
     ]);
     const body = await jsonBody(context.req);
     const name = text(body, "name", 100);
+    const departmentCode = text(body, "department_code", 30).toUpperCase();
+    const unitType = text(body, "unit_type", 20);
+    if (!/^[A-Z0-9_-]+$/.test(departmentCode))
+      throw new ApiError(
+        400,
+        "VALIDATION_ERROR",
+        "組織コードは英大文字・数字・ハイフン・アンダースコアで指定してください。",
+      );
+    if (!["division", "department", "team"].includes(unitType))
+      throw new ApiError(
+        400,
+        "VALIDATION_ERROR",
+        "組織種別が正しくありません。",
+      );
+    const parentId =
+      body.parent_id === null || body.parent_id === undefined
+        ? null
+        : positiveId(String(body.parent_id), "上位組織ID");
+    if (
+      parentId !== null &&
+      !database
+        .prepare(
+          "SELECT 1 FROM departments WHERE id = ? AND archived_at IS NULL",
+        )
+        .get(parentId)
+    )
+      throw new ApiError(
+        404,
+        "DEPARTMENT_NOT_FOUND",
+        "上位組織が見つかりません。",
+      );
     const result = database
-      .prepare("INSERT INTO departments (name) VALUES (?)")
-      .run(name);
+      .prepare(
+        "INSERT INTO departments (department_code, name, unit_type, parent_id) VALUES (?, ?, ?, ?)",
+      )
+      .run(departmentCode, name, unitType, parentId);
     audit(
       database,
       user.id,
@@ -144,10 +189,20 @@ export const registerProcurementRoutes = (app: Hono, database: AppDatabase) => {
       "department",
       Number(result.lastInsertRowid),
     );
-    return context.json({ id: Number(result.lastInsertRowid), name }, 201);
+    return context.json(
+      {
+        id: Number(result.lastInsertRowid),
+        department_code: departmentCode,
+        name,
+        unit_type: unitType,
+        parent_id: parentId,
+        version: 1,
+      },
+      201,
+    );
   });
   app.get("/api/v1/budgets", (context) => {
-    requireUser(database, context.req.header("Cookie"));
+    requirePermission(database, context.req.header("Cookie"), "budgets.view");
     const ids = database
       .prepare("SELECT id FROM budgets ORDER BY fiscal_year DESC, id DESC")
       .all() as Array<{ id: number }>;
@@ -161,10 +216,11 @@ export const registerProcurementRoutes = (app: Hono, database: AppDatabase) => {
     });
   });
   app.post("/api/v1/budgets", async (context) => {
-    const user = requireAnyRole(database, context.req.header("Cookie"), [
-      "admin",
-      "purchaser_approver",
-    ]);
+    const user = requirePermission(
+      database,
+      context.req.header("Cookie"),
+      "budgets.manage",
+    );
     const body = await jsonBody(context.req);
     const departmentId = positiveId(String(body.department_id ?? ""), "部門ID");
     if (
@@ -178,6 +234,23 @@ export const registerProcurementRoutes = (app: Hono, database: AppDatabase) => {
     const fiscalYear = money(body.fiscal_year, "年度");
     const amount = money(body.amount, "予算額");
     const name = text(body, "name", 100);
+    const comparisonGroup =
+      body.comparison_group === undefined
+        ? ""
+        : text(body, "comparison_group", 60);
+    const costCategory =
+      body.cost_category === undefined ? "" : text(body, "cost_category", 60);
+    const parameters = body.parameters === undefined ? {} : body.parameters;
+    if (
+      !parameters ||
+      typeof parameters !== "object" ||
+      Array.isArray(parameters)
+    )
+      throw new ApiError(
+        400,
+        "VALIDATION_ERROR",
+        "予算パラメータが正しくありません。",
+      );
     const startsOn = text(body, "starts_on", 10);
     const endsOn = text(body, "ends_on", 10);
     if (startsOn > endsOn)
@@ -188,9 +261,19 @@ export const registerProcurementRoutes = (app: Hono, database: AppDatabase) => {
       );
     const result = database
       .prepare(
-        "INSERT INTO budgets (fiscal_year, department_id, name, amount, starts_on, ends_on) VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO budgets (fiscal_year, department_id, name, amount, starts_on, ends_on, comparison_group, cost_category, parameters_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
       )
-      .run(fiscalYear, departmentId, name, amount, startsOn, endsOn);
+      .run(
+        fiscalYear,
+        departmentId,
+        name,
+        amount,
+        startsOn,
+        endsOn,
+        comparisonGroup,
+        costCategory,
+        JSON.stringify(parameters),
+      );
     audit(
       database,
       user.id,
@@ -206,7 +289,11 @@ export const registerProcurementRoutes = (app: Hono, database: AppDatabase) => {
     );
   });
   app.get("/api/v1/suppliers", (context) => {
-    requireUser(database, context.req.header("Cookie"));
+    requirePermission(
+      database,
+      context.req.header("Cookie"),
+      "procurement.view",
+    );
     return context.json({
       items: database
         .prepare(
@@ -216,25 +303,34 @@ export const registerProcurementRoutes = (app: Hono, database: AppDatabase) => {
     });
   });
   app.post("/api/v1/suppliers", async (context) => {
-    const user = requireAnyRole(database, context.req.header("Cookie"), [
-      "admin",
-      "purchaser_approver",
-    ]);
+    const user = requirePermission(
+      database,
+      context.req.header("Cookie"),
+      "procurement.manage",
+    );
     const body = await jsonBody(context.req);
     const name = text(body, "name", 150);
+    if (
+      database
+        .prepare(
+          "SELECT 1 FROM suppliers WHERE lower(name) = lower(?) AND archived_at IS NULL",
+        )
+        .get(name)
+    )
+      throw new ApiError(
+        409,
+        "SUPPLIER_EXISTS",
+        "同じ名前の仕入先がすでに登録されています。",
+      );
+    const contactName = optionalText(body, "contact_name", 100);
+    const contactDetails = optionalText(body, "contact_details", 500);
+    const address = optionalText(body, "address", 500);
+    const notes = optionalText(body, "notes", 2000);
     const result = database
       .prepare(
         "INSERT INTO suppliers (name, contact_name, contact_details, address, notes) VALUES (?, ?, ?, ?, ?)",
       )
-      .run(
-        name,
-        typeof body.contact_name === "string" ? body.contact_name.trim() : "",
-        typeof body.contact_details === "string"
-          ? body.contact_details.trim()
-          : "",
-        typeof body.address === "string" ? body.address.trim() : "",
-        typeof body.notes === "string" ? body.notes.trim() : "",
-      );
+      .run(name, contactName, contactDetails, address, notes);
     audit(
       database,
       user.id,
@@ -242,10 +338,24 @@ export const registerProcurementRoutes = (app: Hono, database: AppDatabase) => {
       "supplier",
       Number(result.lastInsertRowid),
     );
-    return context.json({ id: Number(result.lastInsertRowid), name }, 201);
+    return context.json(
+      {
+        id: Number(result.lastInsertRowid),
+        name,
+        contact_name: contactName,
+        contact_details: contactDetails,
+        address,
+        notes,
+      },
+      201,
+    );
   });
   app.get("/api/v1/purchase-requests", (context) => {
-    requireUser(database, context.req.header("Cookie"));
+    requirePermission(
+      database,
+      context.req.header("Cookie"),
+      "procurement.view",
+    );
     const requests = database
       .prepare(
         `SELECT pr.id, pr.requester_user_id, u.display_name AS requester_name, pr.budget_id, b.name AS budget_name, pr.purpose, pr.supplier_id, s.name AS supplier_name, pr.estimated_amount, pr.desired_date, pr.status, pr.version, pr.created_at
@@ -268,7 +378,11 @@ export const registerProcurementRoutes = (app: Hono, database: AppDatabase) => {
     });
   });
   app.post("/api/v1/purchase-requests", async (context) => {
-    const user = requireUser(database, context.req.header("Cookie"));
+    const user = requirePermission(
+      database,
+      context.req.header("Cookie"),
+      "procurement.manage",
+    );
     const body = await jsonBody(context.req);
     const budgetId = positiveId(String(body.budget_id ?? ""), "予算ID");
     if (!budgetRow(database, budgetId))
@@ -360,10 +474,11 @@ export const registerProcurementRoutes = (app: Hono, database: AppDatabase) => {
     }
   });
   app.post("/api/v1/purchase-requests/:requestId/decision", async (context) => {
-    const user = requireAnyRole(database, context.req.header("Cookie"), [
-      "admin",
-      "purchaser_approver",
-    ]);
+    const user = requirePermission(
+      database,
+      context.req.header("Cookie"),
+      "procurement.approve",
+    );
     const body = await jsonBody(context.req);
     const key = idempotencyKey(context.req.header("Idempotency-Key"));
     const previous = prior(database, key, body);
@@ -456,7 +571,11 @@ export const registerProcurementRoutes = (app: Hono, database: AppDatabase) => {
     }
   });
   app.get("/api/v1/purchase-orders", (context) => {
-    requireUser(database, context.req.header("Cookie"));
+    requirePermission(
+      database,
+      context.req.header("Cookie"),
+      "procurement.view",
+    );
     const rows = database
       .prepare(
         `SELECT po.id, po.purchase_request_id, po.supplier_id, s.name AS supplier_name, po.status, po.ordered_at, po.expected_at, po.tax_amount, po.ordered_amount, po.notes, po.version
@@ -472,10 +591,11 @@ export const registerProcurementRoutes = (app: Hono, database: AppDatabase) => {
     });
   });
   app.post("/api/v1/purchase-orders", async (context) => {
-    const user = requireAnyRole(database, context.req.header("Cookie"), [
-      "admin",
-      "purchaser_approver",
-    ]);
+    const user = requirePermission(
+      database,
+      context.req.header("Cookie"),
+      "procurement.manage",
+    );
     const body = await jsonBody(context.req);
     const requestId = positiveId(
       String(body.purchase_request_id ?? ""),
@@ -554,11 +674,11 @@ export const registerProcurementRoutes = (app: Hono, database: AppDatabase) => {
     );
   });
   app.post("/api/v1/receipts", async (context) => {
-    const user = requireAnyRole(database, context.req.header("Cookie"), [
-      "admin",
-      "asset_manager",
-      "purchaser_approver",
-    ]);
+    const user = requirePermission(
+      database,
+      context.req.header("Cookie"),
+      "procurement.manage",
+    );
     const body = await jsonBody(context.req);
     const key = idempotencyKey(context.req.header("Idempotency-Key"));
     const previous = prior(database, key, body);

@@ -3,11 +3,13 @@ import { computed } from "vue";
 
 import { catalogApps, type AppId } from "./appCatalog.js";
 
-const props = defineProps<{ roles: string[] }>();
+const props = defineProps<{ roles: string[]; permissions: string[] }>();
 const emit = defineEmits<{ select: [appId: AppId] }>();
 const apps = computed(() =>
   catalogApps.filter(
-    (app) => !app.roles || app.roles.some((role) => props.roles.includes(role)),
+    (app) =>
+      (!app.roles || app.roles.some((role) => props.roles.includes(role))) &&
+      (!app.permission || props.permissions.includes(app.permission)),
   ),
 );
 </script>

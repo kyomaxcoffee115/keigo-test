@@ -21,6 +21,7 @@ interface Asset {
 }
 interface Reservation {
   id: number;
+  project_code: string;
   project_name: string;
   destination: string;
   starts_at: string;
@@ -35,11 +36,11 @@ const assets = ref<Asset[]>([]);
 const reservations = ref<Reservation[]>([]);
 const selectedAssetIds = ref<number[]>([]);
 const month = ref(new Date().toISOString().slice(0, 7));
+const selectedCalendarItem = ref<Reservation | null>(null);
 const busy = ref(false);
 const message = ref("");
 const error = ref("");
 const project = reactive({
-  project_code: "",
   name: "",
   shooting_location: "",
   starts_at: "",
@@ -54,11 +55,34 @@ const reservation = reactive({
   notes: "",
 });
 
-const calendarItems = computed(() =>
-  reservations.value
-    .filter((item) => item.starts_at.slice(0, 7) === month.value)
-    .sort((a, b) => a.starts_at.localeCompare(b.starts_at)),
-);
+const calendarDays = computed(() => {
+  const [year, monthNumber] = month.value.split("-").map(Number);
+  const first = new Date(year, monthNumber - 1, 1);
+  const start = new Date(year, monthNumber - 1, 1 - first.getDay());
+  return Array.from({ length: 42 }, (_, index) => {
+    const date = new Date(start);
+    date.setDate(start.getDate() + index);
+    const dayStart = new Date(
+      date.getFullYear(),
+      date.getMonth(),
+      date.getDate(),
+    );
+    const dayEnd = new Date(dayStart);
+    dayEnd.setDate(dayStart.getDate() + 1);
+    return {
+      key: `${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}`,
+      date,
+      currentMonth: date.getMonth() === monthNumber - 1,
+      items: reservations.value
+        .filter(
+          (item) =>
+            new Date(item.starts_at) < dayEnd &&
+            new Date(item.ends_at) >= dayStart,
+        )
+        .sort((a, b) => a.starts_at.localeCompare(b.starts_at)),
+    };
+  });
+});
 const toUtc = (value: string) => {
   const date = new Date(value);
   if (!value || Number.isNaN(date.valueOf()))
@@ -106,7 +130,6 @@ const createProject = () =>
       ends_at: toUtc(project.ends_at),
     });
     Object.assign(project, {
-      project_code: "",
       name: "",
       shooting_location: "",
       starts_at: "",
@@ -170,14 +193,10 @@ onMounted(() => run(load));
           <span class="eyebrow">NEW PROJECT</span>
           <h2>撮影案件を登録</h2>
           <form @submit.prevent="createProject">
-            <div class="form-columns">
-              <label
-                >案件コード<input
-                  v-model="project.project_code"
-                  required
-                  placeholder="PJ-2026-002" /></label
-              ><label>案件名<input v-model="project.name" required /></label>
-            </div>
+            <p class="form-help">
+              案件コードは撮影開始日の年度から自動発行されます。
+            </p>
+            <label>案件名<input v-model="project.name" required /></label>
             <label>撮影場所<input v-model="project.shooting_location" /></label>
             <div class="form-columns">
               <label
@@ -257,34 +276,58 @@ onMounted(() => run(load));
           </div>
           <input v-model="month" type="month" />
         </div>
-        <p v-if="calendarItems.length === 0" class="message">
-          この月の予約はありません。
-        </p>
-        <div class="calendar-list">
-          <article
-            v-for="item in calendarItems"
-            :key="item.id"
-            class="calendar-event"
-            :class="`calendar-event--${item.status}`"
+        <div class="calendar-weekdays" aria-hidden="true">
+          <span
+            v-for="weekday in ['日', '月', '火', '水', '木', '金', '土']"
+            :key="weekday"
+            >{{ weekday }}</span
           >
-            <time>{{ formatDate(item.starts_at) }}</time>
-            <div>
-              <strong>{{ item.project_name }}</strong>
-              <p>{{ item.destination }}</p>
-              <small>{{ item.asset_codes ?? "機材なし" }}</small>
-            </div>
-            <span>{{ item.status }}</span
-            ><button
-              v-if="
-                item.status === 'reserved' &&
-                item.starts_at > new Date().toISOString()
-              "
-              :disabled="busy || !online"
-              @click="cancelReservation(item)"
+        </div>
+        <div class="calendar-month">
+          <div
+            v-for="day in calendarDays"
+            :key="day.key"
+            class="calendar-day"
+            :class="{ muted: !day.currentMonth }"
+          >
+            <time>{{ day.date.getDate() }}</time>
+            <button
+              v-for="item in day.items.slice(0, 3)"
+              :key="item.id"
+              type="button"
+              class="calendar-chip"
+              :class="`calendar-event--${item.status}`"
+              @click="selectedCalendarItem = item"
             >
-              取消
+              {{ item.project_name }}
             </button>
-          </article>
+            <small v-if="day.items.length > 3"
+              >ほか{{ day.items.length - 3 }}件</small
+            >
+          </div>
+        </div>
+        <div v-if="selectedCalendarItem" class="calendar-selection">
+          <div>
+            <small>{{ selectedCalendarItem.project_code }}</small>
+            <h3>{{ selectedCalendarItem.project_name }}</h3>
+            <p>
+              {{ formatDate(selectedCalendarItem.starts_at) }}〜{{
+                formatDate(selectedCalendarItem.ends_at)
+              }}
+            </p>
+            <p>{{ selectedCalendarItem.destination }}</p>
+            <code>{{ selectedCalendarItem.asset_codes ?? "機材なし" }}</code>
+          </div>
+          <button
+            v-if="
+              selectedCalendarItem.status === 'reserved' &&
+              selectedCalendarItem.starts_at > new Date().toISOString()
+            "
+            :disabled="busy || !online"
+            @click="cancelReservation(selectedCalendarItem)"
+          >
+            取消
+          </button>
         </div>
       </article>
     </div>

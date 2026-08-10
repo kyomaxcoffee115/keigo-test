@@ -3,11 +3,17 @@ import { ref } from "vue";
 
 import { catalogApps, type AppId } from "./appCatalog.js";
 
-const props = defineProps<{ activeApp: AppId; roles: string[] }>();
+const props = defineProps<{
+  activeApp: AppId;
+  roles: string[];
+  permissions: string[];
+}>();
 const emit = defineEmits<{ select: [appId: AppId] }>();
 const open = ref(false);
 const visibleApps = catalogApps.filter(
-  (app) => !app.roles || app.roles.some((role) => props.roles.includes(role)),
+  (app) =>
+    (!app.roles || app.roles.some((role) => props.roles.includes(role))) &&
+    (!app.permission || props.permissions.includes(app.permission)),
 );
 const select = (id: string, status: string) => {
   if (status !== "available") return;

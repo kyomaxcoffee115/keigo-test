@@ -10,6 +10,9 @@
 
 ```text
 users ─< user_roles >─ roles
+roles ─< role_permissions >─ permissions
+users ─< user_departments >─ departments ─< departments
+users ─< access_requests
 users ─< sessions / login_attempts / audit_logs / saved_searches
 categories ─< classification_rules ─< assets
 locations ─< locations
@@ -28,7 +31,7 @@ suppliers ─< purchase_requests / purchase_orders
 | 領域       | テーブル                                                                                                                                  | 役割                                                   |
 | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
 | 共通       | `schema_migrations`, `idempotency_records`, `saved_searches`                                                                              | マイグレーション、状態変更の重複防止、利用者別検索条件 |
-| 認証       | `users`, `roles`, `user_roles`, `sessions`, `login_attempts`                                                                              | 認証、複数ロール、セッション、試行制限                 |
+| 認証・組織 | `users`, `roles`, `user_roles`, `permissions`, `role_permissions`, `user_permissions`, `user_departments`, `access_requests`, `sessions`, `login_attempts` | 認証、権限、複数所属、変更申請、セッション、試行制限 |
 | 機材       | `assets`, `asset_relations`, `categories`, `classification_rules`                                                                         | 個体、親子、分類                                       |
 | 場所・履歴 | `locations`, `asset_movements`, `label_print_logs`, `audit_logs`                                                                          | 場所、変更不能な業務履歴                               |
 | 貸出       | `projects`, `reservations`, `reservation_assets`, `checkout_inspections`, `return_inspections`                                            | 案件、予約、持出・返却確認                             |
@@ -48,6 +51,8 @@ suppliers ─< purchase_requests / purchase_orders
 - 予約重複、移動、返却、棚卸確定、承認、入荷はトランザクションで処理する。
 - `planned_assets`は導入前の個体候補であり数量を持たない。検品合格した各行だけが一つの`assets`へ対応する。
 - `budget_ledger`は追記専用とし、承認で`reserve`、入荷で同額の`release`と`spend`、最終入荷で未使用予約額の`release`を記録する。
+- `departments`は本部・部門・チームの階層を表し、`user_departments`で一人の複数所属と一つの主所属を管理する。
+- `roles`は職責表示、`permissions`はAPIの閲覧・設定・承認・実施可否に使用する。変更希望は`access_requests`へ記録し、申請だけでは権限を変更しない。
 
 ## 5. 状態
 

@@ -3,7 +3,7 @@ import { computed, onMounted, ref } from "vue";
 
 import { apiPost, apiRequest, newIdempotencyKey } from "./api.js";
 
-defineProps<{ online: boolean }>();
+defineProps<{ online: boolean; mode: "checkout" | "stocktake" }>();
 
 interface Reservation {
   id: number;
@@ -185,7 +185,7 @@ onMounted(() => run(load));
   <section class="workflow-grid">
     <p v-if="error" class="notice notice--error">{{ error }}</p>
     <p v-if="message" class="notice notice--success">{{ message }}</p>
-    <article class="panel workflow-card">
+    <article v-if="mode === 'checkout'" class="panel workflow-card">
       <span class="eyebrow">CHECKOUT</span>
       <h2>予約機材の持出</h2>
       <label
@@ -214,7 +214,7 @@ onMounted(() => run(load));
         持出を確定
       </button>
     </article>
-    <article class="panel workflow-card">
+    <article v-if="mode === 'checkout'" class="panel workflow-card">
       <span class="eyebrow">RETURN</span>
       <h2>個体の返却検品</h2>
       <label
@@ -257,7 +257,10 @@ onMounted(() => run(load));
         返却を記録
       </button>
     </article>
-    <article class="panel workflow-card workflow-card--wide">
+    <article
+      v-if="mode === 'stocktake'"
+      class="panel workflow-card workflow-card--wide"
+    >
       <div class="panel-head">
         <div>
           <span class="eyebrow">STOCKTAKE</span>

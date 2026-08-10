@@ -11,6 +11,7 @@
     "test": "vitest run",
     "db:setup": "tsx src/setupDatabase.ts",
     "db:seed": "tsx src/seedDatabase.ts",
+    "db:seed:enterprise": "tsx src/seedEnterpriseAdditions.ts",
     "admin:create": "tsx src/createAdmin.ts",
     "admin:reset-password": "tsx src/resetAdminPassword.ts",
     "db:backup": "tsx src/backupDatabase.ts",
