@@ -54,7 +54,7 @@ const parseCsvLine = (line: string): string[] => {
   return values;
 };
 
-const readSampleItems = (csvPath: string): CsvItem[] => {
+export const readSampleItems = (csvPath: string): CsvItem[] => {
   const lines = readFileSync(csvPath, "utf8").trim().split(/\r?\n/);
   return lines.slice(1).map((line) => {
     const [id, name, price, comment, createdAt] = parseCsvLine(line);

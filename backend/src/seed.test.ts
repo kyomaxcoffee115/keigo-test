@@ -15,7 +15,13 @@ describe("seedDatabase", () => {
   it("スキーママイグレーションの適用履歴を保存する", () => {
     expect(
       database.prepare("SELECT version FROM schema_migrations").all(),
-    ).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }]);
+    ).toEqual([
+      { version: 1 },
+      { version: 2 },
+      { version: 3 },
+      { version: 4 },
+      { version: 5 },
+    ]);
   });
 
   it("50品目と3場所を投入して再実行時は重複させない", () => {

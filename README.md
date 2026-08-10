@@ -4,6 +4,8 @@ Vue 3のフロントエンド、HonoのAPI、ローカルSQLiteで品目と場�
 
 品目一覧は検索、お気に入り・場所絞り込み、10/30件ページング、並べ替え、1件削除に対応しています。登録画面では画面遷移せず連続登録でき、アプリ一覧から場所マスターと将来アプリのモックへ移動できます。
 
+ログイン後はヘッダーのユーザーアイコンから7種類の動物を選択でき、設定はSQLiteへ保存されます。
+
 ## プロジェクト構成
 
 ```text
@@ -34,6 +36,7 @@ node --version
 cd backend
 npm install
 npm run db:setup
+npm run db:sample
 npm run admin:create admin "初期管理者" "12文字以上の安全なパスワード"
 npm run dev
 ```
@@ -52,6 +55,8 @@ npm run dev
 - SQLite: `backend/data/items.sqlite`
 
 初回管理者を作成した後、画面から利用申請を行い、管理者ページで承認・権限設定を行ってください。
+
+`npm run db:sample`は既存データを保持したまま、稼働中を想定した場所・品目・ユーザー・在庫履歴・棚卸・発注などのサンプルを追加します。デモユーザーは`demo_admin`、`demo_operator`、`demo_viewer`、共通パスワードは`DemoPassword123!`です。
 
 初回管理者のパスワードを忘れた場合は、バックエンドを停止してから次で再設定できます。
 

@@ -13,6 +13,7 @@
     "type-check": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "db:setup": "tsx src/setupDatabase.ts",
+    "db:sample": "tsx src/setupSampleData.ts",
     "admin:create": "tsx src/createAdmin.ts",
     "admin:reset": "tsx src/resetAdmin.ts"
   },

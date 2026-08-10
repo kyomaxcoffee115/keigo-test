@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { RouterLink, useRouter } from 'vue-router'
-import { authState, logout } from '@/services/authService'
+import { authState } from '@/services/authService'
+import UserAvatarMenu from '@/components/UserAvatarMenu.vue'
 const router = useRouter()
-const signOut = async () => {
-  await logout()
+const handleSignedOut = async () => {
   await router.push('/login')
 }
 </script>
@@ -42,9 +42,7 @@ const signOut = async () => {
           新規登録
         </RouterLink>
         <RouterLink to="/operations/dashboard">ダッシュボード</RouterLink>
-        <button class="global-nav__logout" type="button" @click="signOut">
-          {{ authState.user.display_name }}・ログアウト
-        </button>
+        <UserAvatarMenu @signed-out="handleSignedOut" />
       </nav>
     </div>
   </header>

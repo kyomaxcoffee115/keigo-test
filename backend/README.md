@@ -29,6 +29,16 @@ npm run admin:create admin "初期管理者" "12文字以上の安全なパス�
 npm run dev
 ```
 
+稼働中を想定したサンプルデータを既存データへ追加する場合:
+
+```bash
+npm run db:sample
+```
+
+このコマンドは、場所6件、品目50件、デモユーザー4件と、在庫・入出庫・棚卸・仕入先・発注・入荷・CSV取込・監査ログを追加します。再実行しても重複しません。
+
+デモ用の有効ユーザーは`demo_admin`、`demo_operator`、`demo_viewer`、共通パスワードは`DemoPassword123!`です。`demo_pending`は承認待ち状態の表示確認用です。
+
 品質確認:
 
 ```bash

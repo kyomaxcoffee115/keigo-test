@@ -170,6 +170,23 @@ const MIGRATIONS = [
     FROM items WHERE location_id IS NOT NULL;
 `,
   },
+  {
+    version: 4,
+    sql: `
+  ALTER TABLE users ADD COLUMN avatar_key TEXT NOT NULL DEFAULT 'cat'
+    CHECK (avatar_key IN ('cat', 'dog', 'rabbit', 'fox', 'bear', 'penguin'));
+`,
+  },
+  {
+    version: 5,
+    sql: `
+  ALTER TABLE users ADD COLUMN avatar_key_v2 TEXT NOT NULL DEFAULT 'cat'
+    CHECK (avatar_key_v2 IN ('cat', 'dog', 'rabbit', 'fox', 'bear', 'penguin', 'chicken'));
+  UPDATE users SET avatar_key_v2 = avatar_key;
+  ALTER TABLE users DROP COLUMN avatar_key;
+  ALTER TABLE users RENAME COLUMN avatar_key_v2 TO avatar_key;
+`,
+  },
 ] as const;
 
 const applyMigrations = (database: DatabaseSync) => {

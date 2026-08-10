@@ -50,6 +50,47 @@ const addItem = (values: {
       values.locationId ?? null,
     );
 
+describe("user avatar API", () => {
+  it("選んだ動物アイコンを保存し、セッション情報に反映する", async () => {
+    const response = await request(
+      "/api/auth/me/avatar",
+      jsonRequest("PATCH", { avatar_key: "penguin" }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      user: { id: 1, avatar_key: "penguin" },
+    });
+    expect(await (await request("/api/auth/me")).json()).toMatchObject({
+      user: { avatar_key: "penguin" },
+    });
+  });
+
+  it("一覧にない動物アイコンを拒否する", async () => {
+    const response = await request(
+      "/api/auth/me/avatar",
+      jsonRequest("PATCH", { avatar_key: "dragon" }),
+    );
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({
+      error: expect.stringContaining("動物アイコン"),
+    });
+  });
+
+  it("にわとりアイコンを保存できる", async () => {
+    const response = await request(
+      "/api/auth/me/avatar",
+      jsonRequest("PATCH", { avatar_key: "chicken" }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      user: { avatar_key: "chicken" },
+    });
+  });
+});
+
 describe("items API", () => {
   it("品目を登録してsnake_caseで返す", async () => {
     const locationId = addLocation();

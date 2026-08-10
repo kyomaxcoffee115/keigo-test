@@ -6,7 +6,7 @@
 
 | 領域 | エンドポイント |
 | --- | --- |
-| 認証 | `POST /api/auth/signup`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`, `POST /api/auth/change-password` |
+| 認証 | `POST /api/auth/signup`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`, `PATCH /api/auth/me/avatar`, `POST /api/auth/change-password` |
 | 管理 | `GET /api/admin/users`, `PATCH /api/admin/users/:id`, `POST /api/admin/users/:id/reset-password`, `GET /api/audit-logs` |
 | 在庫 | `GET /api/dashboard`, `GET /api/inventory`, `GET|POST /api/stock-movements` |
 | 棚卸 | `GET|POST /api/stocktakes`, `GET|PATCH /api/stocktakes/:id`, `POST /api/stocktakes/:id/complete` |
@@ -36,7 +36,7 @@ APIを変更するときは、実装、OpenAPI、本書、関連テストを同�
 | レスポンス命名 | `snake_case`                          |
 | エラー         | `{ "error": "利用者向けメッセージ" }` |
 
-認証・認可はありません。CORS許可元は`FRONTEND_ORIGIN`で設定し、既定値は`http://localhost:5173`です。
+HttpOnlyセッションCookieで認証し、操作ごとにロールを確認します。CORS許可元は`FRONTEND_ORIGIN`で設定し、既定値は`http://localhost:5173`です。
 
 HTTPステータス:
 

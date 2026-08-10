@@ -16,6 +16,7 @@ export interface AuthUser {
   role: Role;
   status: string;
   must_change_password: boolean;
+  avatar_key: string;
 }
 
 const tokenHash = (token: string) => createHash("sha256").update(token).digest("hex");
@@ -48,6 +49,7 @@ export const publicUser = (row: Record<string, unknown>): AuthUser => ({
   role: row.role as Role,
   status: String(row.status),
   must_change_password: Number(row.must_change_password) === 1,
+  avatar_key: String(row.avatar_key ?? "cat"),
 });
 
 export const readCookie = (header: string | undefined, name: string) =>
@@ -71,7 +73,7 @@ export const sessionUser = (database: AppDatabase, cookieHeader: string | undefi
   const token = readCookie(cookieHeader, SESSION_COOKIE);
   if (!token) return undefined;
   const row = database.prepare(`
-    SELECT u.id, u.user_id, u.display_name, u.role, u.status, u.must_change_password
+    SELECT u.id, u.user_id, u.display_name, u.role, u.status, u.must_change_password, u.avatar_key
     FROM sessions s JOIN users u ON u.id = s.user_id
     WHERE s.token_hash = ? AND s.expires_at > ? AND u.status = 'active'
   `).get(tokenHash(token), now()) as Record<string, unknown> | undefined;

@@ -34,6 +34,7 @@ const LOCATION_GENRES = new Set([
   "other",
 ]);
 const LOCATION_ICONS = new Set(["office", "box", "shelf", "store", "pin"]);
+const AVATAR_KEYS = new Set(["cat", "dog", "rabbit", "fox", "bear", "penguin", "chicken"]);
 const locationSelect =
   "SELECT id, name, genre, icon, created_at FROM locations";
 
@@ -158,6 +159,19 @@ export const createApp = (database: AppDatabase) => {
   });
 
   app.get("/api/auth/me", (context) => context.json({ user: requireUser(database, context.req.header("Cookie")) }));
+
+  app.patch("/api/auth/me/avatar", async (context) => {
+    const user = requireUser(database, context.req.header("Cookie"));
+    const body = await parseJsonBody(context.req);
+    if (typeof body.avatar_key !== "string" || !AVATAR_KEYS.has(body.avatar_key)) {
+      throw new ApiError(400, "動物アイコンが正しくありません。");
+    }
+    database.prepare("UPDATE users SET avatar_key = ?, updated_at = ? WHERE id = ?")
+      .run(body.avatar_key, new Date().toISOString(), user.id);
+    recordAudit(database, user.id, "change_avatar", "user", user.id, { avatar_key: body.avatar_key });
+    const row = database.prepare("SELECT * FROM users WHERE id = ?").get(user.id) as Record<string, unknown>;
+    return context.json({ user: publicUser(row) });
+  });
 
   app.post("/api/auth/change-password", async (context) => {
     const user = requireUser(database, context.req.header("Cookie"));

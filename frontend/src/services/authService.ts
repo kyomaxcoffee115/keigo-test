@@ -10,6 +10,7 @@ export interface CurrentUser {
   role: Role
   status: string
   must_change_password: boolean
+  avatar_key: string
 }
 
 export const authState = reactive<{ user: CurrentUser | null; loaded: boolean }>({
@@ -51,6 +52,7 @@ export const loadSession = async () => {
       role: 'admin',
       status: 'active',
       must_change_password: false,
+      avatar_key: 'cat',
     }
     authState.loaded = true
     return authState.user
@@ -93,6 +95,15 @@ export const changePassword = async (currentPassword: string, newPassword: strin
     body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
   })
   await loadSession()
+}
+
+export const updateAvatar = async (avatarKey: string) => {
+  const response = await api<{ user: CurrentUser }>('/api/auth/me/avatar', {
+    method: 'PATCH',
+    body: JSON.stringify({ avatar_key: avatarKey }),
+  })
+  authState.user = response.user
+  return response.user
 }
 
 export const apiRequest = api

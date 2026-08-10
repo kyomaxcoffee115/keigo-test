@@ -1,7 +1,7 @@
 openapi: 3.2.0
 info:
   title: シネ求管理システム API
-  version: 0.2.0
+  version: 0.5.0
   description: |
     セッション認証付きの品目・場所・在庫・棚卸・発注・CSV管理APIです。
     追加API: /api/auth/*, /api/admin/users, /api/dashboard, /api/inventory,
@@ -10,6 +10,45 @@ info:
 servers:
   - url: http://localhost:3000
 paths:
+  /api/auth/me:
+    get:
+      summary: ログイン中のユーザー情報を取得する
+      responses:
+        "200":
+          description: ユーザー情報
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [user]
+                properties:
+                  user: { $ref: "#/components/schemas/AuthUser" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/auth/me/avatar:
+    patch:
+      summary: ログイン中のユーザーの動物アイコンを変更する
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [avatar_key]
+              additionalProperties: false
+              properties:
+                avatar_key: { $ref: "#/components/schemas/AvatarKey" }
+      responses:
+        "200":
+          description: 変更後のユーザー情報
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [user]
+                properties:
+                  user: { $ref: "#/components/schemas/AuthUser" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
   /api/items:
     get:
       summary: 品目一覧を取得する
@@ -207,6 +246,21 @@ components:
       required: true
       schema: { type: integer, minimum: 1 }
   schemas:
+    AvatarKey:
+      type: string
+      enum: [cat, dog, rabbit, fox, bear, penguin, chicken]
+    AuthUser:
+      type: object
+      required:
+        [id, user_id, display_name, role, status, must_change_password, avatar_key]
+      properties:
+        id: { type: integer, minimum: 1 }
+        user_id: { type: string }
+        display_name: { type: string }
+        role: { type: string, enum: [admin, operator, viewer] }
+        status: { type: string }
+        must_change_password: { type: boolean }
+        avatar_key: { $ref: "#/components/schemas/AvatarKey" }
     Item:
       type: object
       required: [id, name, price, comment, created_at, is_favorite, location_id]
@@ -256,6 +310,11 @@ components:
       properties:
         error: { type: string }
   responses:
+    Unauthorized:
+      description: ログインが必要
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
     BadRequest:
       description: 入力またはクエリが不正
       content:
