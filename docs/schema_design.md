@@ -1,0 +1,64 @@
+# CINEGU データベース設計
+
+## 1. 方針
+
+開発ではNode.js標準SQLite、本番ではCloudflare D1を使用する。両環境で使えるSQLite SQL、外部キー、CHECK制約、トランザクションだけを採用する。日時はUTC ISO 8601文字列、金額は円の整数、識別子は整数主キーと業務用コードを分けて保存する。
+
+機材は数量を持たない`assets`で管理する。`asset_code`は`CG-000001`形式で、内部IDから生成する不変の一意値である。
+
+## 2. 主要関連
+
+```text
+users ─< user_roles >─ roles
+users ─< sessions / login_attempts / audit_logs
+categories ─< classification_rules ─< assets
+locations ─< locations
+assets ─< asset_relations >─ assets
+assets ─< asset_movements / maintenance_records / incidents
+projects ─< reservations ─< reservation_assets >─ assets
+locations ─< stocktakes ─< stocktake_expected_assets / stocktake_scans
+departments ─< budgets ─< budget_ledger
+budgets ─< purchase_requests ─< planned_assets
+purchase_requests ─< approvals / purchase_orders ─< receipts >─ assets
+suppliers ─< purchase_requests / purchase_orders
+```
+
+## 3. テーブル
+
+| 領域       | テーブル                                                                                                                                  | 役割                                   |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
+| 共通       | `schema_migrations`, `idempotency_records`                                                                                                | マイグレーションと状態変更の重複防止   |
+| 認証       | `users`, `roles`, `user_roles`, `sessions`, `login_attempts`                                                                              | 認証、複数ロール、セッション、試行制限 |
+| 機材       | `assets`, `asset_relations`, `categories`, `classification_rules`                                                                         | 個体、親子、分類                       |
+| 場所・履歴 | `locations`, `asset_movements`, `label_print_logs`, `audit_logs`                                                                          | 場所、変更不能な業務履歴               |
+| 貸出       | `projects`, `reservations`, `reservation_assets`, `checkout_inspections`, `return_inspections`                                            | 案件、予約、持出・返却確認             |
+| 棚卸       | `stocktakes`, `stocktake_expected_assets`, `stocktake_scans`, `discrepancies`                                                             | 場所棚卸と差異解消                     |
+| 購買       | `departments`, `budgets`, `budget_ledger`, `suppliers`, `purchase_requests`, `planned_assets`, `approvals`, `purchase_orders`, `receipts` | 予算から個体入荷まで                   |
+| 保守       | `maintenance_records`, `incidents`                                                                                                        | 点検、修理、破損、紛失                 |
+| 通知       | `notifications`, `notification_settings`                                                                                                  | アプリ内通知と重複抑止                 |
+
+## 4. 必須制約
+
+- `assets.asset_code`、`locations.location_code`、`projects.project_code`は一意。
+- 数量、在庫残数、入庫数、出庫数の列は作らない。
+- `assets.parent`は`asset_relations`で管理し、子は同時に一親だけに所属する。循環はサービス層で拒否する。
+- アーカイブは`archived_at`で表し、履歴から参照される行を削除しない。
+- `version`を持つ編集対象は更新時に一致確認し、競合は409とする。
+- `asset_movements`、`audit_logs`、`budget_ledger`、`checkout_inspections`、`stocktake_scans`、`return_inspections`は通常APIで更新・削除しない。
+- 予約重複、移動、返却、棚卸確定、承認、入荷はトランザクションで処理する。
+- `planned_assets`は導入前の個体候補であり数量を持たない。検品合格した各行だけが一つの`assets`へ対応する。
+- `budget_ledger`は追記専用とし、承認で`reserve`、入荷で同額の`release`と`spend`、最終入荷で未使用予約額の`release`を記録する。
+
+## 5. 状態
+
+| 対象     | 状態                                                                                |
+| -------- | ----------------------------------------------------------------------------------- |
+| 機材     | `available`, `checked_out`, `maintenance`, `damaged`, `lost`, `retired`, `disposed` |
+| 予約     | `draft`, `reserved`, `checked_out`, `returned`, `cancelled`, `overdue`              |
+| 棚卸     | `draft`, `in_progress`, `resolving`, `completed`, `cancelled`                       |
+| 導入申請 | `draft`, `submitted`, `approved`, `rejected`, `cancelled`                           |
+| 発注     | `draft`, `ordered`, `partially_received`, `received`, `cancelled`                   |
+
+## 6. インデックス
+
+機材コード、製造番号、現在地、状態、カテゴリ、予約期間、移動日時、監査日時、通知未読、予算・発注状態へインデックスを作成する。検索・一覧は必ずページングする。

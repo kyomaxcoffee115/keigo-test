@@ -1,0 +1,245 @@
+import type { Hono } from "hono";
+
+import { requireAnyRole, requireUser } from "./auth.js";
+import type { AppDatabase } from "./database.js";
+import { ApiError, positiveId } from "./errors.js";
+
+const page = (value: string | undefined, fallback = 1) => {
+  const parsed = value === undefined ? fallback : Number(value);
+  if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > 10_000)
+    throw new ApiError(400, "INVALID_PAGE", "ページ番号が正しくありません。");
+  return parsed;
+};
+const csvValue = (value: unknown) => {
+  const text = value === null || value === undefined ? "" : String(value);
+  return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+};
+const dueDate = (days: number) =>
+  new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+const count = (
+  database: AppDatabase,
+  sql: string,
+  ...values: Array<string | number | null>
+) => Number((database.prepare(sql).get(...values) as { count: number }).count);
+
+export const registerOperationsRoutes = (app: Hono, database: AppDatabase) => {
+  app.get("/api/v1/dashboard", (context) => {
+    const user = requireUser(database, context.req.header("Cookie"));
+    const today = dueDate(0);
+    const soon = dueDate(30);
+    const cards = {
+      overdue_reservations: count(
+        database,
+        "SELECT COUNT(*) AS count FROM reservations WHERE status IN ('checked_out', 'overdue') AND ends_at < ?",
+        new Date().toISOString(),
+      ),
+      unresolved_stocktake_discrepancies: count(
+        database,
+        "SELECT COUNT(*) AS count FROM discrepancies WHERE resolved_at IS NULL",
+      ),
+      active_maintenance: count(
+        database,
+        "SELECT COUNT(*) AS count FROM maintenance_records WHERE status IN ('open', 'in_progress')",
+      ),
+      damaged_or_lost_assets: count(
+        database,
+        "SELECT COUNT(*) AS count FROM assets WHERE archived_at IS NULL AND status IN ('damaged', 'lost')",
+      ),
+      expiring_assets: count(
+        database,
+        "SELECT COUNT(*) AS count FROM assets WHERE archived_at IS NULL AND ((warranty_expires_on IS NOT NULL AND warranty_expires_on <= ?) OR (insurance_expires_on IS NOT NULL AND insurance_expires_on <= ?) OR (next_inspection_on IS NOT NULL AND next_inspection_on <= ?))",
+        soon,
+        soon,
+        soon,
+      ),
+      unread_notifications: count(
+        database,
+        "SELECT COUNT(*) AS count FROM notifications WHERE user_id = ? AND read_at IS NULL",
+        user.id,
+      ),
+    };
+    const budgets = database
+      .prepare(
+        `SELECT b.id, b.name, b.amount,
+        COALESCE(SUM(CASE WHEN bl.entry_type = 'reserve' THEN bl.amount WHEN bl.entry_type = 'release' THEN -bl.amount ELSE 0 END), 0) AS reserved_amount,
+        COALESCE(SUM(CASE WHEN bl.entry_type = 'spend' THEN bl.amount ELSE 0 END), 0) AS spent_amount,
+        b.amount - COALESCE(SUM(CASE WHEN bl.entry_type = 'reserve' THEN bl.amount WHEN bl.entry_type = 'release' THEN -bl.amount ELSE 0 END), 0) - COALESCE(SUM(CASE WHEN bl.entry_type = 'spend' THEN bl.amount ELSE 0 END), 0) AS remaining_amount
+        FROM budgets b LEFT JOIN budget_ledger bl ON bl.budget_id = b.id GROUP BY b.id ORDER BY remaining_amount ASC LIMIT 5`,
+      )
+      .all();
+    const upcomingReturns = database
+      .prepare(
+        "SELECT r.id, p.name AS project_name, r.destination, r.ends_at FROM reservations r JOIN projects p ON p.id = r.project_id WHERE r.status IN ('reserved', 'checked_out', 'overdue') AND r.ends_at >= ? ORDER BY r.ends_at LIMIT 5",
+      )
+      .all(new Date().toISOString());
+    return context.json({
+      generated_on: today,
+      cards,
+      budgets,
+      upcoming_returns: upcomingReturns,
+    });
+  });
+
+  app.get("/api/v1/notifications", (context) => {
+    const user = requireUser(database, context.req.header("Cookie"));
+    const currentPage = page(context.req.query("page"));
+    const pageSize = 30;
+    const total = count(
+      database,
+      "SELECT COUNT(*) AS count FROM notifications WHERE user_id = ?",
+      user.id,
+    );
+    const items = database
+      .prepare(
+        "SELECT id, notification_type, target_type, target_id, notification_date, message, read_at, created_at FROM notifications WHERE user_id = ? ORDER BY read_at IS NULL DESC, notification_date DESC, id DESC LIMIT ? OFFSET ?",
+      )
+      .all(user.id, pageSize, (currentPage - 1) * pageSize);
+    return context.json({
+      items,
+      page: currentPage,
+      page_size: pageSize,
+      total,
+      total_pages: Math.max(1, Math.ceil(total / pageSize)),
+    });
+  });
+
+  app.post("/api/v1/notifications/refresh", (context) => {
+    const user = requireAnyRole(database, context.req.header("Cookie"), [
+      "admin",
+      "asset_manager",
+    ]);
+    const today = dueDate(0);
+    const tomorrow = dueDate(1);
+    const reservations = database
+      .prepare(
+        "SELECT id, requester_user_id, ends_at, destination FROM reservations WHERE status IN ('reserved', 'checked_out', 'overdue') AND substr(ends_at, 1, 10) IN (?, ?)",
+      )
+      .all(today, tomorrow) as Array<Record<string, unknown>>;
+    const insert = database.prepare(
+      "INSERT OR IGNORE INTO notifications (user_id, notification_type, target_type, target_id, notification_date, message) VALUES (?, ?, ?, ?, ?, ?)",
+    );
+    let created = 0;
+    for (const reservation of reservations) {
+      const date = String(reservation.ends_at).slice(0, 10);
+      const type =
+        date === today ? "reservation_return_today" : "reservation_return";
+      const result = insert.run(
+        Number(reservation.requester_user_id),
+        type,
+        "reservation",
+        Number(reservation.id),
+        today,
+        date === today
+          ? `本日が${String(reservation.destination)}の返却期限です。`
+          : `明日は${String(reservation.destination)}の返却予定日です。`,
+      );
+      created += Number(result.changes);
+    }
+    return context.json({ created, refreshed_by_user_id: user.id });
+  });
+
+  app.post("/api/v1/notifications/:notificationId/read", (context) => {
+    const user = requireUser(database, context.req.header("Cookie"));
+    const id = positiveId(context.req.param("notificationId"), "通知ID");
+    const result = database
+      .prepare(
+        "UPDATE notifications SET read_at = COALESCE(read_at, ?) WHERE id = ? AND user_id = ?",
+      )
+      .run(new Date().toISOString(), id, user.id);
+    if (
+      result.changes === 0 &&
+      !database
+        .prepare("SELECT 1 FROM notifications WHERE id = ? AND user_id = ?")
+        .get(id, user.id)
+    )
+      throw new ApiError(
+        404,
+        "NOTIFICATION_NOT_FOUND",
+        "通知が見つかりません。",
+      );
+    return context.json({ id, read: true });
+  });
+
+  app.get("/api/v1/search", (context) => {
+    requireUser(database, context.req.header("Cookie"));
+    const query = (context.req.query("q") ?? "").trim();
+    if (query.length < 2 || query.length > 100)
+      throw new ApiError(
+        400,
+        "VALIDATION_ERROR",
+        "検索語は2〜100文字で指定してください。",
+      );
+    const needle = `%${query.replaceAll("%", "\\%").replaceAll("_", "\\_")}%`;
+    const assets = database
+      .prepare(
+        "SELECT a.id, a.asset_code, a.name, a.manufacturer, a.model_number, a.status, l.name AS location_name FROM assets a LEFT JOIN locations l ON l.id = a.location_id WHERE a.archived_at IS NULL AND (a.asset_code LIKE ? ESCAPE '\\' OR a.name LIKE ? ESCAPE '\\' OR a.manufacturer LIKE ? ESCAPE '\\' OR a.model_number LIKE ? ESCAPE '\\' OR a.serial_number LIKE ? ESCAPE '\\') ORDER BY a.asset_code LIMIT 30",
+      )
+      .all(needle, needle, needle, needle, needle);
+    const projects = database
+      .prepare(
+        "SELECT id, project_code, name, shooting_location, starts_at, ends_at FROM projects WHERE project_code LIKE ? ESCAPE '\\' OR name LIKE ? ESCAPE '\\' OR shooting_location LIKE ? ESCAPE '\\' ORDER BY starts_at DESC LIMIT 15",
+      )
+      .all(needle, needle, needle);
+    const locations = database
+      .prepare(
+        "SELECT id, location_code, name, location_type FROM locations WHERE archived_at IS NULL AND (location_code LIKE ? ESCAPE '\\' OR name LIKE ? ESCAPE '\\') ORDER BY location_code LIMIT 15",
+      )
+      .all(needle, needle);
+    return context.json({ query, assets, projects, locations });
+  });
+
+  app.get("/api/v1/reports/assets.csv", (context) => {
+    requireAnyRole(database, context.req.header("Cookie"), [
+      "admin",
+      "asset_manager",
+      "auditor",
+    ]);
+    const rows = database
+      .prepare(
+        "SELECT a.asset_code AS '機材ID', a.name AS '名称', a.manufacturer AS 'メーカー', a.model_number AS '型番', a.serial_number AS '製造番号', a.status AS '状態', l.name AS '現在地', a.purchase_amount AS '購入額', a.warranty_expires_on AS '保証期限', a.insurance_expires_on AS '保険期限', a.next_inspection_on AS '次回点検日' FROM assets a LEFT JOIN locations l ON l.id = a.location_id WHERE a.archived_at IS NULL ORDER BY a.asset_code",
+      )
+      .all() as Array<Record<string, unknown>>;
+    const headers = [
+      "機材ID",
+      "名称",
+      "メーカー",
+      "型番",
+      "製造番号",
+      "状態",
+      "現在地",
+      "購入額",
+      "保証期限",
+      "保険期限",
+      "次回点検日",
+    ];
+    const csv = `\uFEFF${[headers, ...rows.map((row) => headers.map((header) => csvValue(row[header])))].map((line) => line.join(",")).join("\r\n")}\r\n`;
+    context.header("Content-Type", "text/csv; charset=utf-8");
+    context.header(
+      "Content-Disposition",
+      'attachment; filename="cinegu-assets.csv"',
+    );
+    return context.body(csv);
+  });
+
+  app.get("/api/v1/reports/audit-logs", (context) => {
+    requireAnyRole(database, context.req.header("Cookie"), [
+      "admin",
+      "auditor",
+    ]);
+    const currentPage = page(context.req.query("page"));
+    const pageSize = 50;
+    const total = count(database, "SELECT COUNT(*) AS count FROM audit_logs");
+    const items = database
+      .prepare(
+        "SELECT al.id, al.action, al.target_type, al.target_id, al.reason, al.created_at, u.display_name AS actor_name FROM audit_logs al LEFT JOIN users u ON u.id = al.actor_user_id ORDER BY al.id DESC LIMIT ? OFFSET ?",
+      )
+      .all(pageSize, (currentPage - 1) * pageSize);
+    return context.json({
+      items,
+      page: currentPage,
+      page_size: pageSize,
+      total,
+      total_pages: Math.max(1, Math.ceil(total / pageSize)),
+    });
+  });
+};

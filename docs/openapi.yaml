@@ -1,0 +1,559 @@
+openapi: 3.2.0
+info:
+  title: CINEGU Equipment Management API
+  version: 1.0.0
+  description: 撮影機材を個体単位で管理するAPI。
+servers:
+  - url: http://localhost:3000/api/v1
+paths:
+  /auth/login:
+    post:
+      summary: ログイン
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LoginInput" }
+      responses:
+        "200": { $ref: "#/components/responses/CurrentUser" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+  /auth/logout:
+    post:
+      summary: ログアウト
+      responses:
+        "204": { description: ログアウト成功 }
+  /auth/me:
+    get:
+      summary: 現在のユーザー
+      responses:
+        "200": { $ref: "#/components/responses/CurrentUser" }
+        "401": { $ref: "#/components/responses/Error" }
+  /admin/users:
+    get:
+      summary: 管理者がユーザー一覧を取得する
+      responses:
+        "200": { description: ページングされたユーザー一覧 }
+        "403": { $ref: "#/components/responses/Error" }
+    post:
+      summary: 管理者がユーザーを作成する
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateUserInput" }
+      responses:
+        "201": { description: 作成済みユーザー }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /admin/sessions:
+    get:
+      summary: 管理者がセッション一覧を取得する
+      responses:
+        "200": { description: セッション一覧 }
+  /admin/sessions/{sessionId}:
+    delete:
+      summary: 管理者がセッションを強制失効する
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema: { type: integer, minimum: 1 }
+      responses:
+        "204": { description: 失効完了 }
+        "404": { $ref: "#/components/responses/Error" }
+  /assets:
+    get:
+      summary: 機材一覧
+      parameters:
+        - { $ref: "#/components/parameters/Page" }
+        - { $ref: "#/components/parameters/PageSize" }
+        - name: query
+          in: query
+          schema: { type: string, maxLength: 100 }
+      responses:
+        "200":
+          description: 機材一覧
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AssetPage" }
+    post:
+      summary: 機材を登録する
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateAssetInput" }
+      responses:
+        "201":
+          description: 登録済み機材
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Asset" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /assets/{assetId}:
+    get:
+      summary: 機材詳細
+      parameters: [{ $ref: "#/components/parameters/AssetId" }]
+      responses:
+        "200":
+          description: 機材
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Asset" }
+        "404": { $ref: "#/components/responses/Error" }
+    patch:
+      summary: 機材を編集する
+      parameters: [{ $ref: "#/components/parameters/AssetId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateAssetInput" }
+      responses:
+        "200": { description: 更新済み機材 }
+        "409": { $ref: "#/components/responses/Error" }
+  /assets/by-code/{assetCode}:
+    get:
+      summary: QRの機材コードから詳細を取得する
+      parameters:
+        - name: assetCode
+          in: path
+          required: true
+          schema: { type: string, pattern: "^CG-[0-9]{6,}$" }
+      responses:
+        "200": { description: 機材詳細 }
+        "404": { $ref: "#/components/responses/Error" }
+  /asset-relations:
+    post:
+      summary: 親機材と子機材を関連付ける
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [parent_asset_id, child_asset_id]
+              properties:
+                parent_asset_id: { type: integer, minimum: 1 }
+                child_asset_id: { type: integer, minimum: 1 }
+      responses:
+        "201": { description: 関連付け完了 }
+        "409": { $ref: "#/components/responses/Error" }
+  /categories:
+    get:
+      summary: カテゴリ一覧を取得する
+      responses: { "200": { description: カテゴリ一覧 } }
+    post:
+      summary: カテゴリを作成する
+      responses: { "201": { description: 作成済みカテゴリ } }
+  /classification-rules:
+    get:
+      summary: 自動分類ルールを取得する
+      responses: { "200": { description: 自動分類ルール一覧 } }
+    post:
+      summary: 優先順位付き自動分類ルールを作成する
+      responses: { "201": { description: 作成済みルール } }
+  /labels/preview:
+    get:
+      summary: 選択機材のラベルデータとQR URLを取得する
+      responses: { "200": { description: ラベルデータ } }
+  /labels/print:
+    post:
+      summary: 選択機材のラベル印刷を記録する
+      responses: { "201": { description: 印刷履歴 } }
+  /label-print-logs:
+    get:
+      summary: ラベル印刷履歴を取得する
+      responses: { "200": { description: 印刷履歴一覧 } }
+  /locations:
+    get:
+      summary: 場所一覧
+      responses:
+        "200": { description: 場所一覧 }
+    post:
+      summary: 場所を登録する
+      responses:
+        "201": { description: 登録済み場所 }
+  /movements:
+    post:
+      summary: 機材を移動する
+      parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      responses:
+        "201": { description: 移動完了 }
+  /projects:
+    get:
+      {
+        summary: 案件一覧を取得する,
+        responses: { "200": { description: 案件一覧 } },
+      }
+    post:
+      {
+        summary: 案件を登録する,
+        responses: { "201": { description: 作成済み案件 } },
+      }
+  /reservations:
+    get: { summary: 予約一覧, responses: { "200": { description: 予約一覧 } } }
+    post:
+      {
+        summary: 親子機材の競合を検証して予約を作成する,
+        responses:
+          {
+            "201": { description: 予約作成 },
+            "409": { $ref: "#/components/responses/Error" },
+          },
+      }
+  /reservations/{reservationId}/cancel:
+    post:
+      summary: 予約開始前に理由付きで予約を取り消す
+      parameters:
+        - name: reservationId
+          in: path
+          required: true
+          schema: { type: integer, minimum: 1 }
+      responses:
+        "200": { description: 取消済み予約 }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /checkouts:
+    post:
+      summary: QR確認済みの予約機材を持出確定する
+      parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      responses:
+        "201": { description: 持出確定 }
+        "409": { $ref: "#/components/responses/Error" }
+  /returns:
+    post:
+      summary: 機材個体を検品して一部または全返却する
+      parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      responses:
+        "201": { description: 返却記録 }
+        "409": { $ref: "#/components/responses/Error" }
+  /stocktakes:
+    get: { summary: 棚卸一覧, responses: { "200": { description: 棚卸一覧 } } }
+    post:
+      {
+        summary: 基準時点の予定個体を固定して棚卸を開始する,
+        responses: { "201": { description: 棚卸開始 } },
+      }
+  /stocktakes/{stocktakeId}:
+    get:
+      summary: 棚卸の予定・読取・差異を取得する
+      parameters:
+        - name: stocktakeId
+          in: path
+          required: true
+          schema: { type: integer, minimum: 1 }
+      responses: { "200": { description: 棚卸詳細 } }
+  /stocktakes/{stocktakeId}/scans:
+    post:
+      summary: QRを読み取り5種類の結果を判定する
+      responses:
+        {
+          "201": { description: 読取結果 },
+          "409": { $ref: "#/components/responses/Error" },
+        }
+  /stocktakes/{stocktakeId}/discrepancies/{discrepancyId}/resolve:
+    post:
+      summary: 棚卸差異を理由付きで解消する
+      responses: { "200": { description: 解消済み差異 } }
+  /stocktakes/{stocktakeId}/complete:
+    post:
+      summary: 棚卸を確定して変更不能にする
+      parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+      responses:
+        {
+          "200": { description: 確定済み棚卸 },
+          "409": { $ref: "#/components/responses/Error" },
+        }
+  /departments:
+    get: { summary: 部門一覧, responses: { "200": { description: 部門一覧 } } }
+    post:
+      {
+        summary: 部門を作成する,
+        responses: { "201": { description: 作成済み部門 } },
+      }
+  /budgets:
+    get:
+      {
+        summary: 予約額・使用額・残額付き予算一覧,
+        responses: { "200": { description: 予算一覧 } },
+      }
+    post:
+      {
+        summary: 年度・部門・案件別予算を作成する,
+        responses: { "201": { description: 作成済み予算 } },
+      }
+  /suppliers:
+    get:
+      { summary: 仕入先一覧, responses: { "200": { description: 仕入先一覧 } } }
+    post:
+      {
+        summary: 仕入先を作成する,
+        responses: { "201": { description: 作成済み仕入先 } },
+      }
+  /purchase-requests:
+    get:
+      {
+        summary: 導入予定個体付き申請一覧,
+        responses: { "200": { description: 導入申請一覧 } },
+      }
+    post:
+      {
+        summary: 個体単位の導入申請を申請中として作成する,
+        responses: { "201": { description: 申請作成 } },
+      }
+  /purchase-requests/{requestId}/decision:
+    post:
+      summary: 導入申請を承認または却下し予算を予約する
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
+      responses:
+        {
+          "200": { description: 決定済み申請 },
+          "409": { $ref: "#/components/responses/Error" },
+        }
+  /purchase-orders:
+    get: { summary: 発注一覧, responses: { "200": { description: 発注一覧 } } }
+    post:
+      {
+        summary: 承認済み申請から発注する,
+        responses: { "201": { description: 発注作成 } },
+      }
+  /receipts:
+    post:
+      summary: 予定個体を検品・入荷し機材IDと予算実績を確定する
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
+      responses:
+        {
+          "201": { description: 入荷・機材ID発行 },
+          "409": { $ref: "#/components/responses/Error" },
+        }
+  /maintenance:
+    get:
+      {
+        summary: 修理・点検記録を取得する,
+        responses: { "200": { description: 保守記録一覧 } },
+      }
+    post:
+      summary: 機材を修理・点検へ搬出する
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
+      responses:
+        {
+          "201": { description: 作成済み保守記録 },
+          "409": { $ref: "#/components/responses/Error" },
+        }
+  /maintenance/{maintenanceId}/complete:
+    post:
+      summary: 修理・点検を完了し機材を指定場所へ返却する
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
+      responses:
+        {
+          "200": { description: 完了済み保守記録 },
+          "409": { $ref: "#/components/responses/Error" },
+        }
+  /maintenance/alerts:
+    get:
+      {
+        summary: 保証・保険・点検期限と要対応機材を取得する,
+        responses: { "200": { description: 要確認機材一覧 } },
+      }
+  /incidents:
+    get:
+      {
+        summary: 破損・紛失・盗難・発見の履歴を取得する,
+        responses: { "200": { description: 事故履歴一覧 } },
+      }
+    post:
+      summary: 個体の事故を報告し状態と所在を更新する
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
+      responses:
+        {
+          "201": { description: 作成済み事故記録 },
+          "409": { $ref: "#/components/responses/Error" },
+        }
+  /dashboard:
+    get:
+      {
+        summary: 期限超過、棚卸差異、保守、事故、予算、未読通知を集約する,
+        responses: { "200": { description: 運用ダッシュボード } },
+      }
+  /notifications:
+    get:
+      {
+        summary: 自分のアプリ内通知を取得する,
+        responses: { "200": { description: 通知一覧 } },
+      }
+  /notifications/refresh:
+    post:
+      summary: ローカル運用用に返却期限通知を生成する
+      responses: { "200": { description: 通知更新結果 } }
+  /notifications/{notificationId}/read:
+    post:
+      summary: 自分の通知を既読にする
+      responses: { "200": { description: 既読済み通知 } }
+  /search:
+    get:
+      summary: 機材・案件・場所を横断検索する
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema: { type: string, minLength: 2, maxLength: 100 }
+      responses: { "200": { description: 横断検索結果 } }
+  /reports/assets.csv:
+    get:
+      summary: 機材台帳をUTF-8 BOM付きCSVで出力する
+      responses: { "200": { description: 機材CSV } }
+  /reports/audit-logs:
+    get:
+      summary: 監査ログをページングして取得する
+      responses: { "200": { description: 監査ログ一覧 } }
+  /admin/users/{userId}:
+    patch:
+      summary: 管理者がユーザーを有効化または停止する
+      responses:
+        {
+          "200": { description: 更新済みユーザー状態 },
+          "409": { $ref: "#/components/responses/Error" },
+        }
+components:
+  parameters:
+    AssetId:
+      name: assetId
+      in: path
+      required: true
+      schema: { type: integer, minimum: 1 }
+    Page:
+      name: page
+      in: query
+      schema: { type: integer, minimum: 1, default: 1 }
+    PageSize:
+      name: page_size
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 30 }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: { type: string, minLength: 16, maxLength: 128 }
+  schemas:
+    LoginInput:
+      type: object
+      additionalProperties: false
+      required: [user_id, password]
+      properties:
+        user_id: { type: string, minLength: 3, maxLength: 50 }
+        password: { type: string, minLength: 12, maxLength: 128 }
+    CreateUserInput:
+      type: object
+      additionalProperties: false
+      required: [user_id, display_name, password, roles]
+      properties:
+        user_id: { type: string, minLength: 3, maxLength: 50 }
+        display_name: { type: string, minLength: 1, maxLength: 50 }
+        password: { type: string, minLength: 12, maxLength: 128 }
+        roles:
+          type: array
+          minItems: 1
+          items:
+            {
+              type: string,
+              enum: [admin, asset_manager, purchaser_approver, user, auditor],
+            }
+        avatar_key:
+          {
+            type: string,
+            enum: [cat, dog, rabbit, fox, bear, penguin, chicken],
+          }
+    CurrentUser:
+      type: object
+      required: [id, user_id, display_name, roles]
+      properties:
+        id: { type: integer }
+        user_id: { type: string }
+        display_name: { type: string }
+        roles: { type: array, items: { type: string } }
+    Asset:
+      type: object
+      required: [id, asset_code, name, status, version, created_at]
+      properties:
+        id: { type: integer }
+        asset_code: { type: string, pattern: "^CG-[0-9]{6,}$" }
+        name: { type: string }
+        manufacturer: { type: string }
+        model_number: { type: string }
+        serial_number: { type: [string, "null"] }
+        status:
+          {
+            type: string,
+            enum:
+              [
+                available,
+                checked_out,
+                maintenance,
+                damaged,
+                lost,
+                retired,
+                disposed,
+              ],
+          }
+        version: { type: integer }
+        created_at: { type: string, format: date-time }
+    AssetPage:
+      type: object
+      required: [items, page, page_size, total, total_pages]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/Asset" } }
+        page: { type: integer }
+        page_size: { type: integer }
+        total: { type: integer }
+        total_pages: { type: integer }
+    CreateAssetInput:
+      type: object
+      additionalProperties: false
+      required: [name, manufacturer, model_number, location_id]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        short_name: { type: string, maxLength: 40 }
+        manufacturer: { type: string, minLength: 1, maxLength: 100 }
+        model_number: { type: string, minLength: 1, maxLength: 100 }
+        serial_number: { type: [string, "null"], maxLength: 100 }
+        location_id: { type: integer, minimum: 1 }
+        notes: { type: string, maxLength: 2000 }
+    UpdateAssetInput:
+      allOf:
+        - { $ref: "#/components/schemas/CreateAssetInput" }
+        - type: object
+          required: [version, change_reason]
+          properties:
+            version: { type: integer, minimum: 1 }
+            change_reason: { type: string, minLength: 1, maxLength: 300 }
+  responses:
+    CurrentUser:
+      description: 現在のユーザー
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [user]
+            properties: { user: { $ref: "#/components/schemas/CurrentUser" } }
+    Error:
+      description: エラー
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [error]
+            properties:
+              error:
+                type: object
+                required: [code, message]
+                properties:
+                  code: { type: string }
+                  message: { type: string }
+                  fields: { type: object }

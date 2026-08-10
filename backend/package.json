@@ -1,0 +1,29 @@
+{
+  "name": "backend",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "start": "node dist/server.js",
+    "build": "tsc -p tsconfig.json",
+    "type-check": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "db:setup": "tsx src/setupDatabase.ts",
+    "db:seed": "tsx src/seedDatabase.ts",
+    "admin:create": "tsx src/createAdmin.ts",
+    "admin:reset-password": "tsx src/resetAdminPassword.ts",
+    "db:backup": "tsx src/backupDatabase.ts",
+    "db:restore": "tsx src/restoreDatabase.ts"
+  },
+  "dependencies": {
+    "@hono/node-server": "2.1.0",
+    "hono": "4.12.32"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.13",
+    "tsx": "4.21.0",
+    "typescript": "7.0.2",
+    "vitest": "3.2.7"
+  }
+}

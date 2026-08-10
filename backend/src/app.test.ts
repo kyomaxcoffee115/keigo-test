@@ -1,0 +1,371 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import { createApp, frontendOrigins } from "./app.js";
+import { createHash } from "node:crypto";
+import { hashPassword } from "./auth.js";
+import { openDatabase, type AppDatabase } from "./database.js";
+
+let database: AppDatabase;
+let cookie: string;
+
+beforeEach(async () => {
+  database = openDatabase(":memory:");
+  const { hash, salt } = await hashPassword("long-enough-password");
+  const user = database
+    .prepare(
+      "INSERT INTO users (user_id, display_name, password_hash, password_salt) VALUES (?, ?, ?, ?)",
+    )
+    .run("manager", "機材管理者", hash, salt);
+  database
+    .prepare("INSERT INTO user_roles (user_id, role_code) VALUES (?, 'admin')")
+    .run(user.lastInsertRowid);
+  const location = database
+    .prepare(
+      "INSERT INTO locations (location_code, name, location_type) VALUES ('TOKYO-01', '東京倉庫', 'warehouse')",
+    )
+    .run();
+  const token = createHash("sha256").update("test-session").digest("hex");
+  database
+    .prepare(
+      "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)",
+    )
+    .run(token, user.lastInsertRowid, "2099-01-01T00:00:00.000Z");
+  cookie = "cinegu_session=test-session";
+  expect(location.lastInsertRowid).toBe(1);
+});
+
+afterEach(() => database.close());
+
+const request = (path: string, init?: RequestInit) => {
+  const headers = new Headers(init?.headers);
+  headers.set("Cookie", cookie);
+  return createApp(database).request(path, { ...init, headers });
+};
+
+describe("assets API", () => {
+  it("開発時はlocalhostと127.0.0.1の両方を許可する", () => {
+    expect(frontendOrigins()).toEqual([
+      "http://localhost:5173",
+      "http://127.0.0.1:5173",
+    ]);
+  });
+  it("親子関係の循環を拒否する", async () => {
+    const parent = database
+      .prepare(
+        "INSERT INTO assets (asset_code, name, manufacturer, model_number, location_id) VALUES ('CG-000001', 'カメラ', 'ARRI', 'ALEXA', 1)",
+      )
+      .run();
+    const child = database
+      .prepare(
+        "INSERT INTO assets (asset_code, name, manufacturer, model_number, location_id) VALUES ('CG-000002', 'バッテリー', 'Bebob', 'V290', 1)",
+      )
+      .run();
+    const relation = await request("/api/v1/asset-relations", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        parent_asset_id: Number(parent.lastInsertRowid),
+        child_asset_id: Number(child.lastInsertRowid),
+      }),
+    });
+    expect(relation.status).toBe(201);
+    const cycle = await request("/api/v1/asset-relations", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        parent_asset_id: Number(child.lastInsertRowid),
+        child_asset_id: Number(parent.lastInsertRowid),
+      }),
+    });
+    expect(cycle.status).toBe(409);
+    expect(await cycle.json()).toMatchObject({
+      error: { code: "ASSET_RELATION_CYCLE" },
+    });
+  });
+
+  it("親子機材を含む予約期間の重複を拒否する", async () => {
+    const project = database
+      .prepare(
+        "INSERT INTO projects (project_code, name, starts_at, ends_at) VALUES ('PJ-1', '撮影案件', '2026-08-01T00:00:00.000Z', '2026-08-10T00:00:00.000Z')",
+      )
+      .run();
+    const parent = database
+      .prepare(
+        "INSERT INTO assets (asset_code, name, manufacturer, model_number, location_id) VALUES ('CG-000001', 'カメラ', 'ARRI', 'ALEXA', 1)",
+      )
+      .run();
+    const child = database
+      .prepare(
+        "INSERT INTO assets (asset_code, name, manufacturer, model_number, location_id) VALUES ('CG-000002', 'バッテリー', 'Bebob', 'V290', 1)",
+      )
+      .run();
+    database
+      .prepare(
+        "INSERT INTO asset_relations (parent_asset_id, child_asset_id) VALUES (?, ?)",
+      )
+      .run(parent.lastInsertRowid, child.lastInsertRowid);
+    const first = await request("/api/v1/reservations", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        project_id: Number(project.lastInsertRowid),
+        destination: "東京ロケ",
+        starts_at: "2026-08-02T00:00:00.000Z",
+        ends_at: "2026-08-04T00:00:00.000Z",
+        asset_ids: [Number(parent.lastInsertRowid)],
+      }),
+    });
+    expect(first.status).toBe(201);
+    const conflict = await request("/api/v1/reservations", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        project_id: Number(project.lastInsertRowid),
+        destination: "東京ロケ",
+        starts_at: "2026-08-03T00:00:00.000Z",
+        ends_at: "2026-08-05T00:00:00.000Z",
+        asset_ids: [Number(child.lastInsertRowid)],
+      }),
+    });
+    expect(conflict.status).toBe(409);
+    expect(await conflict.json()).toMatchObject({
+      error: { code: "RESERVATION_CONFLICT" },
+    });
+  });
+
+  it("予約者が開始前の予約を理由付きで取り消す", async () => {
+    const userId = Number(
+      (
+        database
+          .prepare("SELECT id FROM users WHERE user_id = 'manager'")
+          .get() as { id: number }
+      ).id,
+    );
+    const project = database
+      .prepare(
+        "INSERT INTO projects (project_code, name, starts_at, ends_at) VALUES ('PJ-CANCEL', '取消案件', '2099-09-01T00:00:00.000Z', '2099-09-10T00:00:00.000Z')",
+      )
+      .run();
+    const reservation = database
+      .prepare(
+        "INSERT INTO reservations (project_id, requester_user_id, destination, starts_at, ends_at, status) VALUES (?, ?, '未来のロケ', '2099-09-02T00:00:00.000Z', '2099-09-04T00:00:00.000Z', 'reserved')",
+      )
+      .run(project.lastInsertRowid, userId);
+    const cancelled = await request(
+      `/api/v1/reservations/${reservation.lastInsertRowid}/cancel`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ version: 1, reason: "案件中止" }),
+      },
+    );
+    expect(cancelled.status).toBe(200);
+    expect(await cancelled.json()).toMatchObject({
+      status: "cancelled",
+      version: 2,
+    });
+    expect(
+      database
+        .prepare(
+          "SELECT action, reason FROM audit_logs WHERE target_type = 'reservation' AND target_id = ? ORDER BY id DESC LIMIT 1",
+        )
+        .get(String(reservation.lastInsertRowid)),
+    ).toMatchObject({ action: "cancel_reservation", reason: "案件中止" });
+  });
+
+  it("管理者が動物アイコン付きユーザーを作成する", async () => {
+    const response = await request("/api/v1/admin/users", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        user_id: "new.operator",
+        display_name: "新規撮影者",
+        password: "long-enough-password",
+        roles: ["user"],
+        avatar_key: "chicken",
+      }),
+    });
+    expect(response.status).toBe(201);
+    expect(await response.json()).toMatchObject({
+      user_id: "new.operator",
+      avatar_key: "chicken",
+    });
+  });
+
+  it("管理者が別ユーザーを停止し、その有効セッションを失効する", async () => {
+    const operator = database
+      .prepare(
+        "INSERT INTO users (user_id, display_name, password_hash, password_salt) VALUES ('operator', '撮影担当', 'unused', 'unused')",
+      )
+      .run();
+    database
+      .prepare("INSERT INTO user_roles (user_id, role_code) VALUES (?, 'user')")
+      .run(operator.lastInsertRowid);
+    database
+      .prepare(
+        "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ('operator-token', ?, '2099-01-01T00:00:00.000Z')",
+      )
+      .run(operator.lastInsertRowid);
+    const response = await request(
+      `/api/v1/admin/users/${operator.lastInsertRowid}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: "suspended" }),
+      },
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      status: "suspended",
+      revoked_sessions: 1,
+    });
+    expect(
+      database
+        .prepare("SELECT status FROM users WHERE id = ?")
+        .get(operator.lastInsertRowid),
+    ).toMatchObject({ status: "suspended" });
+  });
+
+  it("機材IDを発行し、数量なしで個体を登録する", async () => {
+    const response = await request("/api/v1/assets", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "ALEXA Mini LF",
+        manufacturer: "ARRI",
+        model_number: "ALEXA Mini LF",
+        location_id: 1,
+      }),
+    });
+    expect(response.status).toBe(201);
+    expect(await response.json()).toMatchObject({
+      asset_code: "CG-000001",
+      status: "available",
+      location_id: 1,
+    });
+    expect(
+      database
+        .prepare(
+          "SELECT COUNT(*) count FROM pragma_table_info('assets') WHERE name LIKE '%quantity%'",
+        )
+        .get(),
+    ).toMatchObject({ count: 0 });
+  });
+
+  it("機材編集で変更理由と楽観ロックを適用する", async () => {
+    const asset = database
+      .prepare(
+        "INSERT INTO assets (asset_code, name, manufacturer, model_number, location_id, notes) VALUES ('CG-000010', '編集前', 'ARRI', 'OLD', 1, '旧備考')",
+      )
+      .run();
+    const body = {
+      name: "編集後",
+      manufacturer: "ARRI",
+      model_number: "NEW",
+      serial_number: "SERIAL-10",
+      location_id: 1,
+      short_name: "編集機",
+      notes: "新備考",
+      version: 1,
+      change_reason: "型番情報を訂正",
+    };
+    const updated = await request(`/api/v1/assets/${asset.lastInsertRowid}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    expect(updated.status).toBe(200);
+    expect(await updated.json()).toMatchObject({
+      name: "編集後",
+      notes: "新備考",
+      version: 2,
+    });
+    const stale = await request(`/api/v1/assets/${asset.lastInsertRowid}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toMatchObject({
+      error: { code: "VERSION_CONFLICT" },
+    });
+  });
+
+  it("機材コード詳細とラベル印刷履歴を提供する", async () => {
+    const asset = database
+      .prepare(
+        "INSERT INTO assets (asset_code, name, short_name, manufacturer, model_number, location_id) VALUES ('CG-000321', 'カメラ', 'ALEXA', 'ARRI', 'ALEXA 35', 1)",
+      )
+      .run();
+    const detail = await request("/api/v1/assets/by-code/CG-000321");
+    expect(detail.status).toBe(200);
+    expect(await detail.json()).toMatchObject({
+      asset_code: "CG-000321",
+      name: "カメラ",
+    });
+    const preview = await request(
+      `/api/v1/labels/preview?asset_ids=${asset.lastInsertRowid}`,
+    );
+    expect(await preview.json()).toMatchObject({
+      items: [
+        {
+          asset_code: "CG-000321",
+          qr_url: "http://localhost:5173/?asset=CG-000321",
+        },
+      ],
+    });
+    const printed = await request("/api/v1/labels/print", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ asset_ids: [Number(asset.lastInsertRowid)] }),
+    });
+    expect(printed.status).toBe(201);
+    const logs = await request("/api/v1/label-print-logs");
+    expect(await logs.json()).toMatchObject({
+      total: 1,
+      items: [{ asset_code: "CG-000321" }],
+    });
+  });
+
+  it("恒久移動を冪等に記録する", async () => {
+    const secondLocation = database
+      .prepare(
+        "INSERT INTO locations (location_code, name, location_type) VALUES ('TOKYO-02', '撮影準備室', 'room')",
+      )
+      .run();
+    const asset = database
+      .prepare(
+        "INSERT INTO assets (asset_code, name, manufacturer, model_number, location_id) VALUES ('CG-000001', 'レンズ', 'ARRI', 'Signature Prime', 1)",
+      )
+      .run();
+    const response = await request("/api/v1/movements", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Idempotency-Key": "test-idempotency-key-0001",
+      },
+      body: JSON.stringify({
+        asset_ids: [Number(asset.lastInsertRowid)],
+        location_id: Number(secondLocation.lastInsertRowid),
+        reason: "テスト移動",
+      }),
+    });
+    expect(response.status).toBe(201);
+    const retry = await request("/api/v1/movements", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Idempotency-Key": "test-idempotency-key-0001",
+      },
+      body: JSON.stringify({
+        asset_ids: [Number(asset.lastInsertRowid)],
+        location_id: Number(secondLocation.lastInsertRowid),
+        reason: "テスト移動",
+      }),
+    });
+    expect(retry.status).toBe(201);
+    expect(
+      database.prepare("SELECT COUNT(*) count FROM asset_movements").get(),
+    ).toMatchObject({ count: 1 });
+  });
+});
