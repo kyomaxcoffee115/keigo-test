@@ -14,7 +14,8 @@
     "admin:create": "tsx src/createAdmin.ts",
     "admin:reset-password": "tsx src/resetAdminPassword.ts",
     "db:backup": "tsx src/backupDatabase.ts",
-    "db:restore": "tsx src/restoreDatabase.ts"
+    "db:restore": "tsx src/restoreDatabase.ts",
+    "e2e:setup": "tsx src/e2eSetup.ts"
   },
   "dependencies": {
     "@hono/node-server": "2.1.0",

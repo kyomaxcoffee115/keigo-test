@@ -180,14 +180,26 @@ export const frontendOrigins = (configured = process.env.FRONTEND_ORIGIN) =>
     .map((origin) => origin.trim())
     .filter(Boolean);
 
+/**
+ * Vite を LAN に公開してスマートフォンで確認するための開発時限定の送信元。
+ * 本番環境では FRONTEND_ORIGIN で明示した送信元だけを受け付ける。
+ */
+const isLocalDevelopmentOrigin = (origin: string) => {
+  if (process.env.NODE_ENV === "production") return false;
+  return /^http:\/\/(?:10(?:\.\d{1,3}){3}|192\.168(?:\.\d{1,3}){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2}):5173$/.test(
+    origin,
+  );
+};
+
 export const createApp = (database: AppDatabase) => {
   const app = new Hono();
   const allowedOrigins = frontendOrigins();
+  const isAllowedOrigin = (origin: string) =>
+    allowedOrigins.includes(origin) || isLocalDevelopmentOrigin(origin);
   app.use(
     "/api/*",
     cors({
-      origin: (origin) =>
-        allowedOrigins.includes(origin) ? origin : undefined,
+      origin: (origin) => (isAllowedOrigin(origin) ? origin : undefined),
       allowMethods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
       allowHeaders: ["Content-Type", "Idempotency-Key"],
       credentials: true,
@@ -197,7 +209,7 @@ export const createApp = (database: AppDatabase) => {
     if (
       ["POST", "PATCH", "DELETE"].includes(context.req.method) &&
       process.env.NODE_ENV !== "test" &&
-      !allowedOrigins.includes(context.req.header("Origin") ?? "")
+      !isAllowedOrigin(context.req.header("Origin") ?? "")
     ) {
       throw new ApiError(403, "INVALID_ORIGIN", "許可されていない送信元です。");
     }

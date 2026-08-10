@@ -49,6 +49,23 @@ describe("assets API", () => {
       "http://127.0.0.1:5173",
     ]);
   });
+  it("開発時はスマートフォン検証用のプライベートLAN送信元を許可する", async () => {
+    const response = await createApp(database).request("/api/v1/auth/login", {
+      method: "POST",
+      headers: {
+        Origin: "http://192.168.1.20:5173",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        user_id: "manager",
+        password: "long-enough-password",
+      }),
+    });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Access-Control-Allow-Origin")).toBe(
+      "http://192.168.1.20:5173",
+    );
+  });
   it("親子関係の循環を拒否する", async () => {
     const parent = database
       .prepare(

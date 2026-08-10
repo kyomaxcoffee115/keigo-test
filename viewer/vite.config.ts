@@ -7,7 +7,13 @@ export default defineConfig({
   plugins: [vue()],
   resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
   server: {
+    host: "0.0.0.0",
     port: 5173,
-    proxy: { "/api": { target: "http://127.0.0.1:3000", changeOrigin: true } },
+    proxy: {
+      "/api": {
+        target: `http://127.0.0.1:${process.env.E2E_BACKEND_PORT ?? "3000"}`,
+        changeOrigin: true,
+      },
+    },
   },
 });
