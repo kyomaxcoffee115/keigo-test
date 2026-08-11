@@ -346,7 +346,7 @@ export const createApp = (database: AppDatabase) => {
       );
     const result = database
       .prepare(
-        "INSERT INTO access_requests (requester_user_id, request_type, requested_value, reason) VALUES (?, ?, ?, ?)",
+        "INSERT INTO access_requests (tenant_id,requester_user_id,request_type,requested_value,reason) VALUES (1,?,?,?,?)",
       )
       .run(user.id, requestType, requestedValue, reason);
     const item = database
@@ -427,7 +427,7 @@ export const createApp = (database: AppDatabase) => {
       );
     const result = database
       .prepare(
-        "INSERT INTO saved_searches (user_id, name, filters_json) VALUES (?, ?, ?)",
+        "INSERT INTO saved_searches (tenant_id,user_id,name,filters_json) VALUES (1,?,?,?)",
       )
       .run(user.id, name, JSON.stringify({ query, status }));
     const item = {
@@ -530,13 +530,15 @@ export const createApp = (database: AppDatabase) => {
     try {
       const result = database
         .prepare(
-          "INSERT INTO users (user_id, display_name, password_hash, password_salt) VALUES (?, ?, ?, ?)",
+          "INSERT INTO users (tenant_id,user_id,display_name,password_hash,password_salt) SELECT id,?,?,?,? FROM tenants WHERE tenant_code='cinegu'",
         )
         .run(userId, displayName, hash, salt);
       const id = Number(result.lastInsertRowid);
       database
-        .prepare("INSERT INTO user_roles (user_id, role_code) VALUES (?, ?)")
-        .run(id, roleCode);
+        .prepare(
+          "INSERT INTO user_roles (tenant_id,user_id,role_code) SELECT tenant_id,id,? FROM users WHERE id=?",
+        )
+        .run(roleCode, id);
       audit(database, admin.id, "create_user", "user", id, undefined, {
         user_id: userId,
         display_name: displayName,
@@ -812,11 +814,11 @@ export const createApp = (database: AppDatabase) => {
               .run(Number(request.requester_user_id));
             database
               .prepare(
-                "INSERT INTO user_roles (user_id, role_code) VALUES (?, ?)",
+                "INSERT INTO user_roles (tenant_id,user_id,role_code) SELECT tenant_id,id,? FROM users WHERE id=?",
               )
               .run(
-                Number(request.requester_user_id),
                 String(request.requested_value),
+                Number(request.requester_user_id),
               );
           } else
             database
@@ -1075,7 +1077,7 @@ export const createApp = (database: AppDatabase) => {
     try {
       database
         .prepare(
-          "INSERT INTO asset_relations (parent_asset_id, child_asset_id, created_by_user_id) VALUES (?, ?, ?)",
+          "INSERT INTO asset_relations (tenant_id,parent_asset_id,child_asset_id,created_by_user_id) VALUES (1,?,?,?)",
         )
         .run(parentId, childId, user.id);
     } catch {
@@ -1164,7 +1166,7 @@ export const createApp = (database: AppDatabase) => {
     database.exec("BEGIN IMMEDIATE");
     try {
       const insert = database.prepare(
-        "INSERT INTO label_print_logs (asset_id, printed_by_user_id) VALUES (?, ?)",
+        "INSERT INTO label_print_logs (tenant_id,asset_id,printed_by_user_id) VALUES (1,?,?)",
       );
       for (const id of uniqueIds) insert.run(id, user.id);
       audit(
@@ -1297,7 +1299,7 @@ export const createApp = (database: AppDatabase) => {
     try {
       const result = database
         .prepare(
-          "INSERT INTO assets (asset_code, name, short_name, manufacturer, model_number, serial_number, category_id, category_source, location_id, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          "INSERT INTO assets (tenant_id,asset_code, name, short_name, manufacturer, model_number, serial_number, category_id, category_source, location_id, notes) VALUES (1,?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .run(
           "PENDING",
@@ -1571,7 +1573,7 @@ export const createApp = (database: AppDatabase) => {
           .run(toLocationId, new Date().toISOString(), assetId);
         database
           .prepare(
-            "INSERT INTO asset_movements (asset_id, movement_type, from_location_id, to_location_id, reason, actor_user_id) VALUES (?, 'permanent_move', ?, ?, ?, ?)",
+            "INSERT INTO asset_movements (tenant_id,asset_id,movement_type,from_location_id,to_location_id,reason,actor_user_id) VALUES (1,?,'permanent_move',?,?,?,?)",
           )
           .run(
             assetId,
@@ -1593,7 +1595,7 @@ export const createApp = (database: AppDatabase) => {
       }
       database
         .prepare(
-          "INSERT INTO idempotency_records (idempotency_key, user_id, request_hash, response_status, response_body) VALUES (?, ?, ?, ?, ?)",
+          "INSERT INTO idempotency_records (tenant_id,idempotency_key,user_id,request_hash,response_status,response_body) VALUES (1,?,?,?,?,?)",
         )
         .run(
           idempotencyKey,
@@ -1650,13 +1652,13 @@ export const createApp = (database: AppDatabase) => {
     try {
       const row = database
         .prepare(
-          "SELECT MAX(CAST(substr(project_code, 9) AS INTEGER)) AS sequence FROM projects WHERE project_code LIKE ?",
+          "SELECT MAX(CAST(substr(project_code, 9) AS INTEGER)) AS sequence FROM projects WHERE tenant_id=1 AND project_code LIKE ?",
         )
         .get(`${prefix}%`) as { sequence: number | null };
       const projectCode = `${prefix}${String((row.sequence ?? 0) + 1).padStart(4, "0")}`;
       const result = database
         .prepare(
-          "INSERT INTO projects (project_code, name, shooting_location, starts_at, ends_at, owner_user_id, notes) VALUES (?, ?, ?, ?, ?, ?, ?)",
+          "INSERT INTO projects (tenant_id,project_code, name, shooting_location, starts_at, ends_at, owner_user_id, notes) VALUES (1,?, ?, ?, ?, ?, ?, ?)",
         )
         .run(
           projectCode,
@@ -1787,7 +1789,7 @@ export const createApp = (database: AppDatabase) => {
     try {
       const result = database
         .prepare(
-          "INSERT INTO reservations (project_id, requester_user_id, destination, starts_at, ends_at, status, notes) VALUES (?, ?, ?, ?, ?, 'reserved', ?)",
+          "INSERT INTO reservations (tenant_id,project_id,requester_user_id,destination,starts_at,ends_at,status,notes) VALUES (1,?,?,?,?,?,'reserved',?)",
         )
         .run(
           projectId,
@@ -1799,7 +1801,7 @@ export const createApp = (database: AppDatabase) => {
         );
       const id = Number(result.lastInsertRowid);
       const addAsset = database.prepare(
-        "INSERT INTO reservation_assets (reservation_id, asset_id) VALUES (?, ?)",
+        "INSERT INTO reservation_assets (tenant_id,reservation_id,asset_id) VALUES (1,?,?)",
       );
       for (const assetId of assetIds) addAsset.run(id, assetId);
       audit(

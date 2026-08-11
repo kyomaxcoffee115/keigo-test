@@ -13,21 +13,23 @@ beforeEach(async () => {
   const { hash, salt } = await hashPassword("long-enough-password");
   const user = database
     .prepare(
-      "INSERT INTO users (user_id, display_name, password_hash, password_salt) VALUES (?, ?, ?, ?)",
+      "INSERT INTO users (tenant_id,user_id, display_name, password_hash, password_salt) VALUES (1,?, ?, ?, ?)",
     )
     .run("manager", "機材管理者", hash, salt);
   database
-    .prepare("INSERT INTO user_roles (user_id, role_code) VALUES (?, 'admin')")
+    .prepare(
+      "INSERT INTO user_roles (tenant_id,user_id,role_code) VALUES (1,?,'admin')",
+    )
     .run(user.lastInsertRowid);
   const location = database
     .prepare(
-      "INSERT INTO locations (location_code, name, location_type) VALUES ('TOKYO-01', '東京倉庫', 'warehouse')",
+      "INSERT INTO locations (tenant_id,location_code, name, location_type) VALUES (1,'TOKYO-01', '東京倉庫', 'warehouse')",
     )
     .run();
   const token = createHash("sha256").update("test-session").digest("hex");
   database
     .prepare(
-      "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)",
+      "INSERT INTO sessions (tenant_id,token_hash, user_id, expires_at) VALUES (1,?, ?, ?)",
     )
     .run(token, user.lastInsertRowid, "2099-01-01T00:00:00.000Z");
   cookie = "cinegu_session=test-session";
@@ -145,17 +147,17 @@ describe("assets API", () => {
   it("カテゴリ絞り込みと許可済みの並び順で機材を一覧できる", async () => {
     const cameraCategory = database
       .prepare(
-        "INSERT INTO categories (name, display_order) VALUES ('カメラ', 10)",
+        "INSERT INTO categories (tenant_id,name, display_order) VALUES (1,'カメラ', 10)",
       )
       .run();
     const lensCategory = database
       .prepare(
-        "INSERT INTO categories (name, display_order) VALUES ('レンズ', 20)",
+        "INSERT INTO categories (tenant_id,name, display_order) VALUES (1,'レンズ', 20)",
       )
       .run();
     database
       .prepare(
-        "INSERT INTO assets (asset_code, name, manufacturer, model_number, category_id, location_id) VALUES ('CG-000010', 'Zulu Camera', 'CINEGU', 'Z1', ?, 1), ('CG-000011', 'Alpha Lens', 'CINEGU', 'A1', ?, 1)",
+        "INSERT INTO assets (tenant_id,asset_code, name, manufacturer, model_number, category_id, location_id) VALUES (1,'CG-000010', 'Zulu Camera', 'CINEGU', 'Z1', ?, 1), (1,'CG-000011', 'Alpha Lens', 'CINEGU', 'A1', ?, 1)",
       )
       .run(cameraCategory.lastInsertRowid, lensCategory.lastInsertRowid);
     const filtered = await request(
@@ -178,12 +180,12 @@ describe("assets API", () => {
   it("親子関係の循環を拒否する", async () => {
     const parent = database
       .prepare(
-        "INSERT INTO assets (asset_code, name, manufacturer, model_number, location_id) VALUES ('CG-000001', 'カメラ', 'ARRI', 'ALEXA', 1)",
+        "INSERT INTO assets (tenant_id,asset_code, name, manufacturer, model_number, location_id) VALUES (1,'CG-000001', 'カメラ', 'ARRI', 'ALEXA', 1)",
       )
       .run();
     const child = database
       .prepare(
-        "INSERT INTO assets (asset_code, name, manufacturer, model_number, location_id) VALUES ('CG-000002', 'バッテリー', 'Bebob', 'V290', 1)",
+        "INSERT INTO assets (tenant_id,asset_code, name, manufacturer, model_number, location_id) VALUES (1,'CG-000002', 'バッテリー', 'Bebob', 'V290', 1)",
       )
       .run();
     const relation = await request("/api/v1/asset-relations", {
@@ -212,22 +214,22 @@ describe("assets API", () => {
   it("親子機材を含む予約期間の重複を拒否する", async () => {
     const project = database
       .prepare(
-        "INSERT INTO projects (project_code, name, starts_at, ends_at) VALUES ('PJ-1', '撮影案件', '2026-08-01T00:00:00.000Z', '2026-08-10T00:00:00.000Z')",
+        "INSERT INTO projects (tenant_id,project_code, name, starts_at, ends_at) VALUES (1,'PJ-1', '撮影案件', '2026-08-01T00:00:00.000Z', '2026-08-10T00:00:00.000Z')",
       )
       .run();
     const parent = database
       .prepare(
-        "INSERT INTO assets (asset_code, name, manufacturer, model_number, location_id) VALUES ('CG-000001', 'カメラ', 'ARRI', 'ALEXA', 1)",
+        "INSERT INTO assets (tenant_id,asset_code, name, manufacturer, model_number, location_id) VALUES (1,'CG-000001', 'カメラ', 'ARRI', 'ALEXA', 1)",
       )
       .run();
     const child = database
       .prepare(
-        "INSERT INTO assets (asset_code, name, manufacturer, model_number, location_id) VALUES ('CG-000002', 'バッテリー', 'Bebob', 'V290', 1)",
+        "INSERT INTO assets (tenant_id,asset_code, name, manufacturer, model_number, location_id) VALUES (1,'CG-000002', 'バッテリー', 'Bebob', 'V290', 1)",
       )
       .run();
     database
       .prepare(
-        "INSERT INTO asset_relations (parent_asset_id, child_asset_id) VALUES (?, ?)",
+        "INSERT INTO asset_relations (tenant_id,parent_asset_id,child_asset_id) VALUES (1,?,?)",
       )
       .run(parent.lastInsertRowid, child.lastInsertRowid);
     const first = await request("/api/v1/reservations", {
@@ -269,12 +271,12 @@ describe("assets API", () => {
     );
     const project = database
       .prepare(
-        "INSERT INTO projects (project_code, name, starts_at, ends_at) VALUES ('PJ-CANCEL', '取消案件', '2099-09-01T00:00:00.000Z', '2099-09-10T00:00:00.000Z')",
+        "INSERT INTO projects (tenant_id,project_code, name, starts_at, ends_at) VALUES (1,'PJ-CANCEL', '取消案件', '2099-09-01T00:00:00.000Z', '2099-09-10T00:00:00.000Z')",
       )
       .run();
     const reservation = database
       .prepare(
-        "INSERT INTO reservations (project_id, requester_user_id, destination, starts_at, ends_at, status) VALUES (?, ?, '未来のロケ', '2099-09-02T00:00:00.000Z', '2099-09-04T00:00:00.000Z', 'reserved')",
+        "INSERT INTO reservations (tenant_id,project_id,requester_user_id,destination,starts_at,ends_at,status) VALUES (1,?,?,'未来のロケ','2099-09-02T00:00:00.000Z','2099-09-04T00:00:00.000Z','reserved')",
       )
       .run(project.lastInsertRowid, userId);
     const cancelled = await request(
@@ -338,7 +340,7 @@ describe("assets API", () => {
     );
     database
       .prepare(
-        "INSERT INTO audit_logs (actor_user_id, action, target_type, created_at) VALUES (?, 'create_asset', 'asset', '2026-08-01T00:00:00.000Z'), (?, 'archive_asset', 'asset', '2026-08-02T00:00:00.000Z')",
+        "INSERT INTO audit_logs (tenant_id,actor_user_id,action,target_type,created_at) VALUES (1,?,'create_asset','asset','2026-08-01T00:00:00.000Z'),(1,?,'archive_asset','asset','2026-08-02T00:00:00.000Z')",
       )
       .run(managerId, managerId);
     const filtered = await request(
@@ -359,15 +361,17 @@ describe("assets API", () => {
   it("管理者が別ユーザーを停止し、その有効セッションを失効する", async () => {
     const operator = database
       .prepare(
-        "INSERT INTO users (user_id, display_name, password_hash, password_salt) VALUES ('operator', '撮影担当', 'unused', 'unused')",
+        "INSERT INTO users (tenant_id,user_id,display_name,password_hash,password_salt) VALUES (1,'operator','撮影担当','unused','unused')",
       )
       .run();
     database
-      .prepare("INSERT INTO user_roles (user_id, role_code) VALUES (?, 'user')")
+      .prepare(
+        "INSERT INTO user_roles (tenant_id,user_id,role_code) VALUES (1,?,'user')",
+      )
       .run(operator.lastInsertRowid);
     database
       .prepare(
-        "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ('operator-token', ?, '2099-01-01T00:00:00.000Z')",
+        "INSERT INTO sessions (tenant_id,token_hash,user_id,expires_at) VALUES (1,'operator-token',?,'2099-01-01T00:00:00.000Z')",
       )
       .run(operator.lastInsertRowid);
     const response = await request(
@@ -400,12 +404,12 @@ describe("assets API", () => {
     );
     const project = database
       .prepare(
-        "INSERT INTO projects (project_code, name, starts_at, ends_at) VALUES ('PJ-OFFLINE', 'オフライン確認案件', '2099-01-01T00:00:00.000Z', '2099-01-03T00:00:00.000Z')",
+        "INSERT INTO projects (tenant_id,project_code, name, starts_at, ends_at) VALUES (1,'PJ-OFFLINE', 'オフライン確認案件', '2099-01-01T00:00:00.000Z', '2099-01-03T00:00:00.000Z')",
       )
       .run();
     database
       .prepare(
-        "INSERT INTO reservations (project_id, requester_user_id, destination, starts_at, ends_at, status) VALUES (?, ?, '東京ロケ', '2099-01-01T00:00:00.000Z', '2099-01-02T00:00:00.000Z', 'reserved')",
+        "INSERT INTO reservations (tenant_id,project_id,requester_user_id,destination,starts_at,ends_at,status) VALUES (1,?,?,'東京ロケ','2099-01-01T00:00:00.000Z','2099-01-02T00:00:00.000Z','reserved')",
       )
       .run(project.lastInsertRowid, userId);
     const response = await request("/api/v1/my-reservations");
@@ -465,7 +469,7 @@ describe("assets API", () => {
   it("機材編集で変更理由と楽観ロックを適用する", async () => {
     const asset = database
       .prepare(
-        "INSERT INTO assets (asset_code, name, manufacturer, model_number, location_id, notes) VALUES ('CG-000010', '編集前', 'ARRI', 'OLD', 1, '旧備考')",
+        "INSERT INTO assets (tenant_id,asset_code, name, manufacturer, model_number, location_id, notes) VALUES (1,'CG-000010', '編集前', 'ARRI', 'OLD', 1, '旧備考')",
       )
       .run();
     const body = {
@@ -504,7 +508,7 @@ describe("assets API", () => {
   it("機材コード詳細とラベル印刷履歴を提供する", async () => {
     const asset = database
       .prepare(
-        "INSERT INTO assets (asset_code, name, short_name, manufacturer, model_number, location_id) VALUES ('CG-000321', 'カメラ', 'ALEXA', 'ARRI', 'ALEXA 35', 1)",
+        "INSERT INTO assets (tenant_id,asset_code, name, short_name, manufacturer, model_number, location_id) VALUES (1,'CG-000321', 'カメラ', 'ALEXA', 'ARRI', 'ALEXA 35', 1)",
       )
       .run();
     const detail = await request("/api/v1/assets/by-code/CG-000321");
@@ -540,12 +544,12 @@ describe("assets API", () => {
   it("恒久移動を冪等に記録する", async () => {
     const secondLocation = database
       .prepare(
-        "INSERT INTO locations (location_code, name, location_type) VALUES ('TOKYO-02', '撮影準備室', 'room')",
+        "INSERT INTO locations (tenant_id,location_code, name, location_type) VALUES (1,'TOKYO-02', '撮影準備室', 'room')",
       )
       .run();
     const asset = database
       .prepare(
-        "INSERT INTO assets (asset_code, name, manufacturer, model_number, location_id) VALUES ('CG-000001', 'レンズ', 'ARRI', 'Signature Prime', 1)",
+        "INSERT INTO assets (tenant_id,asset_code, name, manufacturer, model_number, location_id) VALUES (1,'CG-000001', 'レンズ', 'ARRI', 'Signature Prime', 1)",
       )
       .run();
     const response = await request("/api/v1/movements", {

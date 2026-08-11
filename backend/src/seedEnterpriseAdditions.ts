@@ -140,12 +140,14 @@ try {
       continue;
     const result = database
       .prepare(
-        "INSERT INTO users (user_id, display_name, password_hash, password_salt) VALUES (?, ?, ?, ?)",
+        "INSERT INTO users (tenant_id,user_id,display_name,password_hash,password_salt) SELECT id,?,?,?,? FROM tenants WHERE tenant_code='cinegu'",
       )
       .run(user.userId, user.displayName, user.hash, user.salt);
     database
-      .prepare("INSERT INTO user_roles (user_id, role_code) VALUES (?, ?)")
-      .run(result.lastInsertRowid, user.role);
+      .prepare(
+        "INSERT INTO user_roles (tenant_id,user_id,role_code) SELECT tenant_id,id,? FROM users WHERE id=?",
+      )
+      .run(user.role, result.lastInsertRowid);
     createdUserIds.push(user.userId);
   }
 

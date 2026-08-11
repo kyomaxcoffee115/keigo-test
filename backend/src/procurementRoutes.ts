@@ -81,7 +81,7 @@ const save = (
 ) =>
   database
     .prepare(
-      "INSERT INTO idempotency_records (idempotency_key, user_id, request_hash, response_status, response_body) VALUES (?, ?, ?, ?, ?)",
+      "INSERT INTO idempotency_records (tenant_id,idempotency_key,user_id,request_hash,response_status,response_body) VALUES (1,?,?,?,?,?)",
     )
     .run(key, userId, JSON.stringify(body), status, JSON.stringify(result));
 
@@ -261,7 +261,7 @@ export const registerProcurementRoutes = (app: Hono, database: AppDatabase) => {
       );
     const result = database
       .prepare(
-        "INSERT INTO budgets (fiscal_year, department_id, name, amount, starts_on, ends_on, comparison_group, cost_category, parameters_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO budgets (tenant_id,fiscal_year,department_id,name,amount,starts_on,ends_on,comparison_group,cost_category,parameters_json) VALUES (1,?,?,?,?,?,?,?,?,?)",
       )
       .run(
         fiscalYear,
@@ -313,7 +313,7 @@ export const registerProcurementRoutes = (app: Hono, database: AppDatabase) => {
     if (
       database
         .prepare(
-          "SELECT 1 FROM suppliers WHERE lower(name) = lower(?) AND archived_at IS NULL",
+          "SELECT 1 FROM suppliers WHERE tenant_id=1 AND lower(name) = lower(?) AND archived_at IS NULL",
         )
         .get(name)
     )
@@ -328,7 +328,7 @@ export const registerProcurementRoutes = (app: Hono, database: AppDatabase) => {
     const notes = optionalText(body, "notes", 2000);
     const result = database
       .prepare(
-        "INSERT INTO suppliers (name, contact_name, contact_details, address, notes) VALUES (?, ?, ?, ?, ?)",
+        "INSERT INTO suppliers (tenant_id,name, contact_name, contact_details, address, notes) VALUES (1,?, ?, ?, ?, ?)",
       )
       .run(name, contactName, contactDetails, address, notes);
     audit(
@@ -421,7 +421,7 @@ export const registerProcurementRoutes = (app: Hono, database: AppDatabase) => {
     try {
       const result = database
         .prepare(
-          "INSERT INTO purchase_requests (requester_user_id, budget_id, purpose, supplier_id, estimated_amount, desired_date, status) VALUES (?, ?, ?, ?, ?, ?, 'submitted')",
+          "INSERT INTO purchase_requests (tenant_id,requester_user_id,budget_id,purpose,supplier_id,estimated_amount,desired_date,status) VALUES (1,?,?,?,?,?,?,'submitted')",
         )
         .run(
           user.id,
@@ -435,7 +435,7 @@ export const registerProcurementRoutes = (app: Hono, database: AppDatabase) => {
         );
       const id = Number(result.lastInsertRowid);
       const insert = database.prepare(
-        "INSERT INTO planned_assets (purchase_request_id, name, manufacturer, model_number, estimated_amount) VALUES (?, ?, ?, ?, ?)",
+        "INSERT INTO planned_assets (tenant_id,purchase_request_id,name,manufacturer,model_number,estimated_amount) VALUES (1,?,?,?,?,?)",
       );
       for (const item of normalized)
         insert.run(
@@ -532,7 +532,7 @@ export const registerProcurementRoutes = (app: Hono, database: AppDatabase) => {
     try {
       database
         .prepare(
-          "INSERT INTO approvals (purchase_request_id, approver_user_id, decision, approved_amount, reason) VALUES (?, ?, ?, ?, ?)",
+          "INSERT INTO approvals (tenant_id,purchase_request_id,approver_user_id,decision,approved_amount,reason) VALUES (1,?,?,?,?,?)",
         )
         .run(requestId, user.id, decision, approvedAmount, reason);
       database
@@ -543,7 +543,7 @@ export const registerProcurementRoutes = (app: Hono, database: AppDatabase) => {
       if (approvedAmount !== null && approvedAmount > 0)
         database
           .prepare(
-            "INSERT INTO budget_ledger (budget_id, entry_type, amount, reference_type, reference_id, actor_user_id, reason) VALUES (?, 'reserve', ?, 'purchase_request', ?, ?, ?)",
+            "INSERT INTO budget_ledger (tenant_id,budget_id,entry_type,amount,reference_type,reference_id,actor_user_id,reason) VALUES (1,?,'reserve',?,'purchase_request',?,?,?)",
           )
           .run(
             Number(request.budget_id),
@@ -647,7 +647,7 @@ export const registerProcurementRoutes = (app: Hono, database: AppDatabase) => {
       );
     const result = database
       .prepare(
-        "INSERT INTO purchase_orders (purchase_request_id, supplier_id, status, ordered_at, expected_at, tax_amount, ordered_amount, notes) VALUES (?, ?, 'ordered', ?, ?, ?, ?, ?)",
+        "INSERT INTO purchase_orders (tenant_id,purchase_request_id,supplier_id,status,ordered_at,expected_at,tax_amount,ordered_amount,notes) VALUES (1,?,?,'ordered',?,?,?,?,?)",
       )
       .run(
         requestId,
@@ -763,7 +763,7 @@ export const registerProcurementRoutes = (app: Hono, database: AppDatabase) => {
         );
         const asset = database
           .prepare(
-            "INSERT INTO assets (asset_code, name, short_name, manufacturer, model_number, serial_number, category_id, category_source, status, location_id, acquired_on, purchase_amount, warranty_expires_on, notes) VALUES ('PENDING', ?, ?, ?, ?, ?, ?, ?, 'available', ?, ?, ?, ?, ?)",
+            "INSERT INTO assets (tenant_id,asset_code, name, short_name, manufacturer, model_number, serial_number, category_id, category_source, status, location_id, acquired_on, purchase_amount, warranty_expires_on, notes) VALUES (1,'PENDING', ?, ?, ?, ?, ?, ?, ?, 'available', ?, ?, ?, ?, ?)",
           )
           .run(
             String(row.name),
@@ -793,25 +793,25 @@ export const registerProcurementRoutes = (app: Hono, database: AppDatabase) => {
           .run(assetCode, assetId);
         database
           .prepare(
-            "INSERT INTO asset_movements (asset_id, movement_type, to_location_id, reason, actor_user_id) VALUES (?, 'correction', ?, '入荷・検品による初期登録', ?)",
+            "INSERT INTO asset_movements (tenant_id,asset_id,movement_type,to_location_id,reason,actor_user_id) VALUES (1,?,'correction',?,'入荷・検品による初期登録',?)",
           )
           .run(assetId, locationId, user.id);
         if (actual > 0) {
           database
             .prepare(
-              "INSERT INTO budget_ledger (budget_id, entry_type, amount, reference_type, reference_id, actor_user_id, reason) VALUES (?, 'release', ?, 'receipt', ?, ?, '入荷実績への振替')",
+              "INSERT INTO budget_ledger (tenant_id,budget_id,entry_type,amount,reference_type,reference_id,actor_user_id,reason) VALUES (1,?,'release',?,'receipt',?,?,'入荷実績への振替')",
             )
             .run(Number(row.budget_id), actual, plannedId, user.id);
           database
             .prepare(
-              "INSERT INTO budget_ledger (budget_id, entry_type, amount, reference_type, reference_id, actor_user_id, reason) VALUES (?, 'spend', ?, 'receipt', ?, ?, '検品合格・購入実績')",
+              "INSERT INTO budget_ledger (tenant_id,budget_id,entry_type,amount,reference_type,reference_id,actor_user_id,reason) VALUES (1,?,'spend',?,'receipt',?,?,'検品合格・購入実績')",
             )
             .run(Number(row.budget_id), actual, plannedId, user.id);
         }
       }
       const receipt = database
         .prepare(
-          "INSERT INTO receipts (purchase_order_id, planned_asset_id, asset_id, serial_number, actual_amount, inspection_result, received_by_user_id, received_at, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          "INSERT INTO receipts (tenant_id,purchase_order_id,planned_asset_id,asset_id,serial_number,actual_amount,inspection_result,received_by_user_id,received_at,notes) VALUES (1,?,?,?,?,?,?,?,?,?)",
         )
         .run(
           orderId,
@@ -850,7 +850,7 @@ export const registerProcurementRoutes = (app: Hono, database: AppDatabase) => {
         if (remainder > 0)
           database
             .prepare(
-              "INSERT INTO budget_ledger (budget_id, entry_type, amount, reference_type, reference_id, actor_user_id, reason) VALUES (?, 'release', ?, 'purchase_order', ?, ?, '発注完了時の未使用予約額解放')",
+              "INSERT INTO budget_ledger (tenant_id,budget_id,entry_type,amount,reference_type,reference_id,actor_user_id,reason) VALUES (1,?,'release',?,'purchase_order',?,?,'発注完了時の未使用予約額解放')",
             )
             .run(Number(row.budget_id), remainder, orderId, user.id);
       }

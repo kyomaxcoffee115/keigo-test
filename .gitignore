@@ -3,6 +3,12 @@ dist/
 .env
 .env.*
 !.env.example
+backend/.wrangler/
+backend/data/*.d1-import.sql
+backend/data/*.d1-temporary-passwords.txt
+backend/data/*.d1-credentials.sql
+backend/data/*.d1-backup.sql
+backend/data/*-saas-cutover.sql
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm

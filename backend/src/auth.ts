@@ -45,7 +45,7 @@ export const createSession = (database: AppDatabase, userId: number) => {
   const expiresAt = new Date(Date.now() + SESSION_SECONDS * 1000).toISOString();
   database
     .prepare(
-      "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)",
+      "INSERT INTO sessions (tenant_id,token_hash,user_id,expires_at) VALUES (1,?,?,?)",
     )
     .run(hashToken(token), userId, expiresAt);
   return token;
@@ -236,7 +236,7 @@ export const login = async (
   const expiresAt = new Date(Date.now() + SESSION_SECONDS * 1000).toISOString();
   database
     .prepare(
-      "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)",
+      "INSERT INTO sessions (tenant_id,token_hash,user_id,expires_at) VALUES (1,?,?,?)",
     )
     .run(hashToken(token), Number(row!.id), expiresAt);
   return { user: serializeUser(database, row!), cookie: cookie(token) };
@@ -268,7 +268,7 @@ export const audit = (
 ) => {
   database
     .prepare(
-      "INSERT INTO audit_logs (actor_user_id, action, target_type, target_id, before_data, after_data, reason) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO audit_logs (tenant_id,actor_user_id,action,target_type,target_id,before_data,after_data,reason) VALUES (1,?,?,?,?,?,?,?)",
     )
     .run(
       actorUserId,

@@ -6,6 +6,63 @@ info:
 servers:
   - url: http://localhost:3000/api/v1
 paths:
+  /public/tenants/sign-up:
+    post:
+      summary: 企業管理者が14日間の試用テナントを作成する
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TenantSignUpInput" }
+      responses:
+        "201": { description: 認証メール送信待ち }
+        "409": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /public/email-verifications/confirm:
+    post:
+      summary: 期限付きトークンでメールを認証する
+      security: []
+      responses:
+        "200": { description: 認証完了 }
+        "400": { $ref: "#/components/responses/Error" }
+  /public/email-verifications/resend:
+    post:
+      summary: 認証メールを再送する
+      security: []
+      responses:
+        "200": { description: 対象の有無を伏せて受付 }
+        "429": { $ref: "#/components/responses/Error" }
+  /platform/auth/login:
+    post:
+      summary: SaaS運営者ログイン
+      security: []
+      responses:
+        "200": { description: ログイン成功 }
+        "401": { $ref: "#/components/responses/Error" }
+  /platform/auth/me:
+    get:
+      summary: 現在のSaaS運営者
+      responses:
+        "200": { description: 運営者情報 }
+        "401": { $ref: "#/components/responses/Error" }
+  /platform/tenants:
+    get:
+      summary: 運営者が企業状態と利用量を一覧する
+      responses:
+        "200": { description: 企業一覧 }
+  /platform/tenants/{tenantId}:
+    patch:
+      summary: 運営者が企業を有効化・停止・取消する
+      parameters:
+        - name: tenantId
+          in: path
+          required: true
+          schema: { type: integer, minimum: 1 }
+      responses:
+        "200": { description: 状態変更完了 }
+        "404": { $ref: "#/components/responses/Error" }
   /auth/login:
     post:
       summary: ログイン
@@ -89,16 +146,17 @@ paths:
         "200": { description: ページングされたユーザー一覧 }
         "403": { $ref: "#/components/responses/Error" }
     post:
-      summary: 管理者がユーザーを作成する
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/CreateUserInput" }
+      summary: 廃止済みの平文パスワード指定ユーザー作成
+      deprecated: true
       responses:
-        "201": { description: 作成済みユーザー }
-        "400": { $ref: "#/components/responses/Error" }
-        "403": { $ref: "#/components/responses/Error" }
+        "410": { $ref: "#/components/responses/Error" }
+  /admin/invitations:
+    post:
+      summary: 管理者が単一ロールを指定してメール招待する
+      responses:
+        "201": { description: 招待メール送信済み }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /admin/sessions:
     get:
       summary: 管理者がセッション一覧を取得する
@@ -198,6 +256,21 @@ paths:
           in: path
           required: true
           schema: { type: string, pattern: "^CG-[0-9]{6,}$" }
+      responses:
+        "200": { description: 機材詳細 }
+        "404": { $ref: "#/components/responses/Error" }
+  /assets/by-qr/{tenantCode}/{token}:
+    get:
+      summary: 企業コードと不透明QRトークンからログイン企業内の機材を取得する
+      parameters:
+        - name: tenantCode
+          in: path
+          required: true
+          schema: { type: string, pattern: "^[a-z0-9][a-z0-9-]{1,30}$" }
+        - name: token
+          in: path
+          required: true
+          schema: { type: string, pattern: "^[a-f0-9]{32,}$" }
       responses:
         "200": { description: 機材詳細 }
         "404": { $ref: "#/components/responses/Error" }
@@ -629,9 +702,19 @@ components:
     LoginInput:
       type: object
       additionalProperties: false
-      required: [user_id, password]
+      required: [email, password]
       properties:
-        user_id: { type: string, minLength: 3, maxLength: 50 }
+        email: { type: string, format: email, maxLength: 254 }
+        password: { type: string, minLength: 12, maxLength: 128 }
+    TenantSignUpInput:
+      type: object
+      additionalProperties: false
+      required: [tenant_name, tenant_code, display_name, email, password]
+      properties:
+        tenant_name: { type: string, minLength: 1, maxLength: 120 }
+        tenant_code: { type: string, pattern: "^[a-z0-9][a-z0-9-]{1,30}$" }
+        display_name: { type: string, minLength: 1, maxLength: 50 }
+        email: { type: string, format: email, maxLength: 254 }
         password: { type: string, minLength: 12, maxLength: 128 }
     CreateUserInput:
       type: object
@@ -646,7 +729,8 @@ components:
           enum: [admin, asset_manager, purchaser_approver, user, auditor]
     CurrentUser:
       type: object
-      required: [id, user_id, display_name, roles, permissions, departments]
+      required:
+        [id, user_id, display_name, roles, permissions, departments, tenant]
       properties:
         id: { type: integer }
         user_id: { type: string }
@@ -664,6 +748,15 @@ components:
               name: { type: string }
               unit_type: { type: string, enum: [division, department, team] }
               is_primary: { type: boolean }
+        tenant:
+          type: object
+          required: [tenant_code, name, status]
+          properties:
+            tenant_code: { type: string }
+            name: { type: string }
+            status:
+              { type: string, enum: [trial, active, suspended, cancelled] }
+            trial_expires_at: { type: [string, "null"], format: date-time }
     Asset:
       type: object
       required: [id, asset_code, name, status, version, created_at]

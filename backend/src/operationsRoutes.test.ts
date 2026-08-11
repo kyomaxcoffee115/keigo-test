@@ -12,33 +12,33 @@ beforeEach(() => {
   database = openDatabase(":memory:");
   const user = database
     .prepare(
-      "INSERT INTO users (user_id, display_name, password_hash, password_salt) VALUES ('manager', '機材担当', 'unused', 'unused')",
+      "INSERT INTO users (tenant_id,user_id, display_name, password_hash, password_salt) VALUES (1,'manager', '機材担当', 'unused', 'unused')",
     )
     .run();
   database
     .prepare(
-      "INSERT INTO user_roles (user_id, role_code) VALUES (?, 'asset_manager')",
+      "INSERT INTO user_roles (tenant_id,user_id,role_code) VALUES (1,?,'asset_manager')",
     )
     .run(user.lastInsertRowid);
   const token = createHash("sha256").update("operations-session").digest("hex");
   database
     .prepare(
-      "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, '2099-01-01T00:00:00.000Z')",
+      "INSERT INTO sessions (tenant_id,token_hash, user_id, expires_at) VALUES (1,?, ?, '2099-01-01T00:00:00.000Z')",
     )
     .run(token, user.lastInsertRowid);
   database
     .prepare(
-      "INSERT INTO locations (location_code, name, location_type) VALUES ('TOKYO-01', '東京倉庫', 'warehouse')",
+      "INSERT INTO locations (tenant_id,location_code, name, location_type) VALUES (1,'TOKYO-01', '東京倉庫', 'warehouse')",
     )
     .run();
   database
     .prepare(
-      "INSERT INTO assets (asset_code, name, manufacturer, model_number, location_id, status, warranty_expires_on) VALUES ('CG-000001', 'ALEXA Mini', 'ARRI', 'Mini LF', 1, 'damaged', '2026-08-20')",
+      "INSERT INTO assets (tenant_id,asset_code, name, manufacturer, model_number, location_id, status, warranty_expires_on) VALUES (1,'CG-000001', 'ALEXA Mini', 'ARRI', 'Mini LF', 1, 'damaged', '2026-08-20')",
     )
     .run();
   database
     .prepare(
-      "INSERT INTO notifications (user_id, notification_type, target_type, target_id, notification_date, message) VALUES (?, 'maintenance_due', 'asset', 1, '2026-08-10', '点検期限が近づいています')",
+      "INSERT INTO notifications (tenant_id,user_id,notification_type,target_type,target_id,notification_date,message) VALUES (1,?,'maintenance_due','asset',1,'2026-08-10','点検期限が近づいています')",
     )
     .run(user.lastInsertRowid);
   cookie = "cinegu_session=operations-session";
