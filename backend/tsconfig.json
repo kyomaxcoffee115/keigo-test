@@ -11,5 +11,16 @@
     "outDir": "dist",
     "rootDir": "src"
   },
-  "include": ["src/**/*.ts"]
+  "include": ["src/**/*.ts"],
+  "exclude": [
+    "src/worker.ts",
+    "src/workerAdmin.ts",
+    "src/workerAuth.ts",
+    "src/workerAssets.ts",
+    "src/workerReservations.ts",
+    "src/workerProcurement.ts",
+    "src/workerOperations.ts",
+    "src/workerMaintenance.ts",
+    "src/workerStocktakes.ts"
+  ]
 }

@@ -7,7 +7,7 @@
     "dev": "tsx watch src/server.ts",
     "start": "node dist/server.js",
     "build": "tsc -p tsconfig.json",
-    "type-check": "tsc -p tsconfig.json --noEmit",
+    "type-check": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.worker.json --noEmit",
     "test": "vitest run",
     "db:setup": "tsx src/setupDatabase.ts",
     "db:seed": "tsx src/seedDatabase.ts",
@@ -16,7 +16,13 @@
     "admin:reset-password": "tsx src/resetAdminPassword.ts",
     "db:backup": "tsx src/backupDatabase.ts",
     "db:restore": "tsx src/restoreDatabase.ts",
-    "e2e:setup": "tsx src/e2eSetup.ts"
+    "db:export-d1": "tsx src/exportD1Import.ts",
+    "e2e:setup": "tsx src/e2eSetup.ts",
+    "cf:types": "wrangler types",
+    "cf:d1:migrate:local": "wrangler d1 migrations apply cinegu-staging --local",
+    "cf:d1:migrate:staging": "wrangler d1 migrations apply cinegu-staging --remote",
+    "cf:d1:migrate:production": "wrangler d1 migrations apply cinegu-production --remote --env production",
+    "cf:dev": "wrangler dev"
   },
   "dependencies": {
     "@hono/node-server": "2.1.0",
@@ -26,6 +32,7 @@
     "@types/node": "24.10.13",
     "tsx": "4.21.0",
     "typescript": "7.0.2",
-    "vitest": "3.2.7"
+    "vitest": "3.2.7",
+    "wrangler": "4.120.1"
   }
 }

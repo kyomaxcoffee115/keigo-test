@@ -8,6 +8,8 @@
 - `backend/`: Hono APIとローカルSQLite
 - `docs/`: 要件、DB設計、API契約、OpenAPI
 
+Cloudflare Workers + D1への本番移行は完了しています。現在の本番URLとバックアップ・復旧手順は[移行台帳](docs/cloudflare_d1_migration.md)を参照してください。ローカルSQLite版は開発・復旧確認用として保持します。
+
 ## 開発開始
 
 Node.js 24.15.0、npm 12.0.1を用意し、依存関係をインストールします。

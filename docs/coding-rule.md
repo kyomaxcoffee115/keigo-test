@@ -23,11 +23,11 @@
 
 ## 技術選定
 
-| 領域 | 技術 | 役割 |
-|---|---|---|
-| Viewer | Vue 3 + TypeScript + Vite | 画面の表示とユーザー操作 |
-| Backend | Hono + TypeScript | API とアプリケーションの処理 |
-| Platform / Database | Cloudflare Workers + D1 | バックエンドの実行環境とデータベース |
+| 領域                | 技術                      | 役割                                 |
+| ------------------- | ------------------------- | ------------------------------------ |
+| Viewer              | Vue 3 + TypeScript + Vite | 画面の表示とユーザー操作             |
+| Backend             | Hono + TypeScript         | API とアプリケーションの処理         |
+| Platform / Database | Cloudflare Workers + D1   | バックエンドの実行環境とデータベース |
 
 新しい技術を追加する前に、まずこの組み合わせだけで目的を達成できないか考えます。
 
@@ -37,18 +37,18 @@
 
 各SUBAPPは、次のバージョンを完全一致で使います。`^` や `~` によるバージョン範囲指定は使いません。
 
-| 対象 | 固定バージョン |
-|---|---|
-| Node.js LTS | 24.15.0 |
-| npm | 12.0.1 |
-| Vue | 3.5.40 |
-| Vite | 8.1.5 |
-| `@vitejs/plugin-vue` | 6.0.8 |
-| Hono | 4.12.32 |
-| TypeScript | 7.0.2 |
-| Wrangler | 4.114.0 |
-| OpenAPI | 3.2.0 |
-| Cloudflare Workers `compatibility_date` | 2026-08-09 |
+| 対象                                    | 固定バージョン |
+| --------------------------------------- | -------------- |
+| Node.js LTS                             | 24.15.0        |
+| npm                                     | 12.0.1         |
+| Vue                                     | 3.5.40         |
+| Vite                                    | 8.1.5          |
+| `@vitejs/plugin-vue`                    | 6.0.8          |
+| Hono                                    | 4.12.32        |
+| TypeScript                              | 7.0.2          |
+| Wrangler                                | 4.120.1        |
+| OpenAPI                                 | 3.2.0          |
+| Cloudflare Workers `compatibility_date` | 2026-08-09     |
 
 ### package.json
 
@@ -69,7 +69,7 @@
     "@vitejs/plugin-vue": "6.0.8",
     "typescript": "7.0.2",
     "vite": "8.1.5",
-    "wrangler": "4.114.0"
+    "wrangler": "4.120.1"
   }
 }
 ```
@@ -84,7 +84,7 @@
 
 ```jsonc
 {
-  "compatibility_date": "2026-08-09"
+  "compatibility_date": "2026-08-09",
 }
 ```
 
@@ -131,14 +131,14 @@ project-root/
 
 ### ファイル命名規則
 
-| 対象 | 規則 | 例 |
-|---|---|---|
-| Vue コンポーネント | PascalCase | `SchoolMap.vue` |
-| TypeScript ファイル | camelCase | `schoolData.ts` |
-| 型・インターフェース | PascalCase | `School`, `SearchCondition` |
-| 定数 | UPPER_SNAKE_CASE | `MAX_RESULTS` |
-| テスト | 対象名 + `.test.ts` | `schoolData.test.ts` |
-| API 仕様 | `openapi.yaml` | `docs/openapi.yaml` |
+| 対象                 | 規則                | 例                          |
+| -------------------- | ------------------- | --------------------------- |
+| Vue コンポーネント   | PascalCase          | `SchoolMap.vue`             |
+| TypeScript ファイル  | camelCase           | `schoolData.ts`             |
+| 型・インターフェース | PascalCase          | `School`, `SearchCondition` |
+| 定数                 | UPPER_SNAKE_CASE    | `MAX_RESULTS`               |
+| テスト               | 対象名 + `.test.ts` | `schoolData.test.ts`        |
+| API 仕様             | `openapi.yaml`      | `docs/openapi.yaml`         |
 
 ---
 
@@ -211,7 +211,7 @@ defineProps<Props>();
 - API を実装する前に、`docs/openapi.yaml` にエンドポイント、入力、成功時の応答、エラー時の応答を書きます。API を変更するときも、実装と同じ変更で更新します。
 
 ```typescript
-import { Hono } from 'hono';
+import { Hono } from "hono";
 
 type Bindings = {
   DB: D1Database;
@@ -219,19 +219,20 @@ type Bindings = {
 
 const app = new Hono<{ Bindings: Bindings }>();
 
-app.get('/api/schools/:id', async (context) => {
-  const id = Number(context.req.param('id'));
+app.get("/api/schools/:id", async (context) => {
+  const id = Number(context.req.param("id"));
   if (!Number.isInteger(id)) {
-    return context.json({ error: '学校IDが正しくありません。' }, 400);
+    return context.json({ error: "学校IDが正しくありません。" }, 400);
   }
 
-  const school = await context.env.DB
-    .prepare('SELECT id, name FROM schools WHERE id = ?')
+  const school = await context.env.DB.prepare(
+    "SELECT id, name FROM schools WHERE id = ?",
+  )
     .bind(id)
     .first();
 
   if (!school) {
-    return context.json({ error: '学校が見つかりません。' }, 404);
+    return context.json({ error: "学校が見つかりません。" }, 404);
   }
 
   return context.json(school);
@@ -248,11 +249,11 @@ app.get('/api/schools/:id', async (context) => {
 - 画面で確認した内容も、変更内容と一緒にメモします。
 
 ```typescript
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it } from "vitest";
 
-describe('limitSchools', () => {
-  it('最大件数までに絞り込む', () => {
-    const schools = [{ id: 1, name: 'サンプル高校' }];
+describe("limitSchools", () => {
+  it("最大件数までに絞り込む", () => {
+    const schools = [{ id: 1, name: "サンプル高校" }];
 
     expect(limitSchools(schools)).toEqual(schools);
   });

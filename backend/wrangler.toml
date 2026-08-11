@@ -1,0 +1,24 @@
+# ステージングWorkerの設定。本番はenv.productionで明示的に選択する。
+name = "cinegu-equipment-staging"
+main = "src/worker.ts"
+compatibility_date = "2026-08-09"
+compatibility_flags = ["nodejs_compat"]
+
+[assets]
+directory = "../viewer/dist"
+not_found_handling = "single-page-application"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "cinegu-staging"
+database_id = "1f03a995-0d12-4ae8-b5fe-e139cc6f2f08"
+migrations_dir = "migrations"
+
+[env.production]
+name = "cinegu-equipment"
+
+[[env.production.d1_databases]]
+binding = "DB"
+database_name = "cinegu-production"
+database_id = "524f4ebd-e40e-48bd-893b-b63b8a64c6bf"
+migrations_dir = "migrations"

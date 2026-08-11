@@ -1,0 +1,23 @@
+{
+  "compilerOptions": {
+    "target": "ES2024",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    "skipLibCheck": true,
+    "types": []
+  },
+  "include": [
+    "src/worker.ts",
+    "src/workerAdmin.ts",
+    "src/workerAuth.ts",
+    "src/workerAssets.ts",
+    "src/workerReservations.ts",
+    "src/workerProcurement.ts",
+    "src/workerOperations.ts",
+    "src/workerMaintenance.ts",
+    "src/workerStocktakes.ts",
+    "src/errors.ts",
+    "worker-configuration.d.ts"
+  ]
+}
