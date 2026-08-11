@@ -62,7 +62,7 @@ const saveResult = (
 ) => {
   database
     .prepare(
-      "INSERT INTO idempotency_records (idempotency_key, user_id, request_hash, response_status, response_body) VALUES (?, ?, ?, ?, ?)",
+      "INSERT INTO idempotency_records (tenant_id,idempotency_key,user_id,request_hash,response_status,response_body) VALUES (1,?,?,?,?,?)",
     )
     .run(key, userId, JSON.stringify(body), status, JSON.stringify(result));
 };
@@ -182,7 +182,7 @@ export const registerWorkflowRoutes = (app: Hono, database: AppDatabase) => {
         if (!plannedCodes.has(String(row.asset_code)))
           database
             .prepare(
-              "INSERT INTO reservation_assets (reservation_id, asset_id) VALUES (?, ?)",
+              "INSERT INTO reservation_assets (tenant_id,reservation_id,asset_id) VALUES (1,?,?)",
             )
             .run(reservationId, assetId);
         database
@@ -197,7 +197,7 @@ export const registerWorkflowRoutes = (app: Hono, database: AppDatabase) => {
           .run(now, assetId);
         database
           .prepare(
-            "INSERT INTO checkout_inspections (reservation_id, asset_id, is_planned, notes, inspected_by_user_id) VALUES (?, ?, ?, ?, ?)",
+            "INSERT INTO checkout_inspections (tenant_id,reservation_id,asset_id,is_planned,notes,inspected_by_user_id) VALUES (1,?,?,?,?,?)",
           )
           .run(
             reservationId,
@@ -208,7 +208,7 @@ export const registerWorkflowRoutes = (app: Hono, database: AppDatabase) => {
           );
         database
           .prepare(
-            "INSERT INTO asset_movements (asset_id, movement_type, from_location_id, external_destination, reason, actor_user_id) VALUES (?, 'checkout', ?, ?, ?, ?)",
+            "INSERT INTO asset_movements (tenant_id,asset_id,movement_type,from_location_id,external_destination,reason,actor_user_id) VALUES (1,?,'checkout',?,?,?,?)",
           )
           .run(
             assetId,
@@ -344,7 +344,7 @@ export const registerWorkflowRoutes = (app: Hono, database: AppDatabase) => {
         }
         database
           .prepare(
-            "INSERT INTO return_inspections (reservation_id, asset_id, condition_status, operation_checked, returned_location_id, notes, inspector_user_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO return_inspections (tenant_id,reservation_id,asset_id,condition_status,operation_checked,returned_location_id,notes,inspector_user_id) VALUES (1,?,?,?,?,?,?,?)",
           )
           .run(
             reservationId,
@@ -369,7 +369,7 @@ export const registerWorkflowRoutes = (app: Hono, database: AppDatabase) => {
             .run(status, returnedLocationId, now, Number(row.id));
           database
             .prepare(
-              "INSERT INTO asset_movements (asset_id, movement_type, to_location_id, reason, actor_user_id) VALUES (?, 'return', ?, ?, ?)",
+              "INSERT INTO asset_movements (tenant_id,asset_id,movement_type,to_location_id,reason,actor_user_id) VALUES (1,?,'return',?,?,?)",
             )
             .run(
               Number(row.id),
@@ -473,14 +473,14 @@ export const registerWorkflowRoutes = (app: Hono, database: AppDatabase) => {
     try {
       const result = database
         .prepare(
-          "INSERT INTO stocktakes (location_id, status, started_by_user_id, baseline_at) VALUES (?, 'in_progress', ?, ?)",
+          "INSERT INTO stocktakes (tenant_id,location_id,status,started_by_user_id,baseline_at) VALUES (1,?,'in_progress',?,?)",
         )
         .run(locationId, user.id, baselineAt);
       const id = Number(result.lastInsertRowid);
       database
         .prepare(
-          `INSERT INTO stocktake_expected_assets (stocktake_id, asset_id, expected_location_id)
-        SELECT ?, id, location_id FROM assets WHERE location_id = ? AND archived_at IS NULL AND status NOT IN ('lost', 'retired', 'disposed', 'checked_out')`,
+          `INSERT INTO stocktake_expected_assets (tenant_id,stocktake_id,asset_id,expected_location_id)
+        SELECT 1,?,id,location_id FROM assets WHERE tenant_id=1 AND location_id=? AND archived_at IS NULL AND status NOT IN ('lost','retired','disposed','checked_out')`,
         )
         .run(id, locationId);
       const expectedCount = Number(
@@ -604,7 +604,7 @@ export const registerWorkflowRoutes = (app: Hono, database: AppDatabase) => {
     else if (asset) resultType = "unexpected_location";
     const result = database
       .prepare(
-        "INSERT INTO stocktake_scans (stocktake_id, asset_id, scanned_code, result_type, scanned_by_user_id) VALUES (?, ?, ?, ?, ?)",
+        "INSERT INTO stocktake_scans (tenant_id,stocktake_id,asset_id,scanned_code,result_type,scanned_by_user_id) VALUES (1,?,?,?,?,?)",
       )
       .run(
         id,
@@ -616,7 +616,7 @@ export const registerWorkflowRoutes = (app: Hono, database: AppDatabase) => {
     if (["unexpected_location", "unregistered"].includes(resultType))
       database
         .prepare(
-          "INSERT INTO discrepancies (stocktake_id, asset_id, discrepancy_type) VALUES (?, ?, ?)",
+          "INSERT INTO discrepancies (tenant_id,stocktake_id,asset_id,discrepancy_type) VALUES (1,?,?,?)",
         )
         .run(id, asset ? Number(asset.id) : null, resultType);
     audit(
@@ -736,8 +736,8 @@ export const registerWorkflowRoutes = (app: Hono, database: AppDatabase) => {
       );
     database
       .prepare(
-        `INSERT INTO discrepancies (stocktake_id, asset_id, discrepancy_type)
-      SELECT e.stocktake_id, e.asset_id, 'missing' FROM stocktake_expected_assets e
+        `INSERT INTO discrepancies (tenant_id,stocktake_id,asset_id,discrepancy_type)
+      SELECT e.tenant_id,e.stocktake_id,e.asset_id,'missing' FROM stocktake_expected_assets e
       WHERE e.stocktake_id = ? AND NOT EXISTS (SELECT 1 FROM stocktake_scans s WHERE s.stocktake_id = e.stocktake_id AND s.asset_id = e.asset_id AND s.result_type = 'confirmed')
       AND NOT EXISTS (SELECT 1 FROM discrepancies d WHERE d.stocktake_id = e.stocktake_id AND d.asset_id = e.asset_id AND d.discrepancy_type = 'missing')`,
       )

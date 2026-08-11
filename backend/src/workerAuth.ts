@@ -4,11 +4,24 @@ import { ApiError } from "./errors.js";
 
 export interface WorkerBindings {
   DB: D1Database;
+  RESEND_API_KEY?: string;
+  RESEND_FROM_EMAIL?: string;
+  PUBLIC_APP_URL?: string;
+  PLATFORM_BOOTSTRAP_TOKEN?: string;
+}
+
+export interface WorkerTenant {
+  id: number;
+  tenant_code: string;
+  name: string;
+  status: "trial" | "active" | "suspended" | "cancelled";
+  trial_expires_at: string | null;
 }
 
 export interface WorkerUser {
   id: number;
   user_id: string;
+  email: string | null;
   display_name: string;
   roles: string[];
   permissions: string[];
@@ -20,9 +33,10 @@ export interface WorkerUser {
     is_primary: boolean;
   }>;
   password_reset_required: boolean;
+  tenant: WorkerTenant;
 }
 
-const SESSION_SECONDS = 60 * 60 * 12;
+export const WORKER_SESSION_SECONDS = 60 * 60 * 12;
 // Cloudflare Workers Web Crypto accepts at most 100,000 PBKDF2 iterations.
 const PBKDF2_ITERATIONS = 100_000;
 const MAX_FAILED_LOGINS = 5;
@@ -42,18 +56,18 @@ const hexToBytes = (value: string) => {
     value.match(/.{2}/g)!.map((pair) => Number.parseInt(pair, 16)),
   );
 };
-const randomHex = (length: number) => {
+export const randomWorkerHex = (length: number) => {
   const bytes = new Uint8Array(length);
   crypto.getRandomValues(bytes);
   return bytesToHex(bytes);
 };
-const sha256 = async (value: string) =>
+export const workerSha256 = async (value: string) =>
   bytesToHex(
     new Uint8Array(
       await crypto.subtle.digest("SHA-256", encoder.encode(value)),
     ),
   );
-const passwordHash = async (password: string, salt: string) => {
+export const passwordHash = async (password: string, salt: string) => {
   const key = await crypto.subtle.importKey(
     "raw",
     encoder.encode(password),
@@ -74,11 +88,11 @@ const passwordHash = async (password: string, salt: string) => {
   return bytesToHex(new Uint8Array(bits));
 };
 export const createWorkerCredential = async (passwordValue: unknown) => {
-  const password = validatePassword(passwordValue);
-  const salt = randomHex(16);
+  const password = validateWorkerPassword(passwordValue);
+  const salt = randomWorkerHex(16);
   return { salt, hash: await passwordHash(password, salt) };
 };
-const constantTimeEqual = (left: string, right: string) => {
+export const constantTimeEqual = (left: string, right: string) => {
   if (left.length !== right.length) return false;
   let difference = 0;
   for (let index = 0; index < left.length; index += 1) {
@@ -86,15 +100,18 @@ const constantTimeEqual = (left: string, right: string) => {
   }
   return difference === 0;
 };
-const readCookie = (header: string | undefined) =>
+export const readWorkerCookie = (header: string | undefined) =>
   header
     ?.split(";")
     .map((value) => value.trim())
     .find((value) => value.startsWith("cinegu_session="))
     ?.slice("cinegu_session=".length);
-const sessionCookie = (token: string, maxAge = SESSION_SECONDS) =>
+export const workerSessionCookie = (
+  token: string,
+  maxAge = WORKER_SESSION_SECONDS,
+) =>
   `cinegu_session=${token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`;
-const validatePassword = (password: unknown) => {
+export const validateWorkerPassword = (password: unknown) => {
   if (
     typeof password !== "string" ||
     password.length < 12 ||
@@ -107,6 +124,15 @@ const validatePassword = (password: unknown) => {
     );
   return password;
 };
+export const verifyWorkerCredential = async (
+  password: unknown,
+  hash: string,
+  salt: string,
+) =>
+  constantTimeEqual(
+    await passwordHash(validateWorkerPassword(password), salt),
+    hash,
+  );
 const readBody = async (request: Request) => {
   try {
     const body = await request.json();
@@ -122,48 +148,74 @@ const readBody = async (request: Request) => {
   }
 };
 
-const userFor = async (
+const tenantIsAvailable = (tenant: WorkerTenant) =>
+  tenant.status === "active" ||
+  (tenant.status === "trial" &&
+    tenant.trial_expires_at !== null &&
+    tenant.trial_expires_at > now());
+
+export const requireAvailableTenant = (tenant: WorkerTenant) => {
+  if (!tenantIsAvailable(tenant))
+    throw new ApiError(
+      403,
+      "TENANT_INACTIVE",
+      "この企業の利用は現在停止されています。",
+    );
+  return tenant;
+};
+
+export const userFor = async (
   database: D1Database,
   userId: number,
 ): Promise<WorkerUser> => {
   const user = await database
     .prepare(
-      "SELECT id, user_id, display_name, password_reset_required FROM users WHERE id = ?",
+      `SELECT u.id, u.user_id, u.email, u.display_name, u.password_reset_required,
+        t.id AS tenant_id, t.tenant_code, t.name AS tenant_name, t.status AS tenant_status,
+        t.trial_expires_at
+       FROM users u JOIN tenants t ON t.id = u.tenant_id WHERE u.id = ?`,
     )
     .bind(userId)
     .first<{
       id: number;
       user_id: string;
+      email: string | null;
       display_name: string;
       password_reset_required: number;
+      tenant_id: number;
+      tenant_code: string;
+      tenant_name: string;
+      tenant_status: WorkerTenant["status"];
+      trial_expires_at: string | null;
     }>();
   if (!user) throw new ApiError(401, "UNAUTHENTICATED", "ログインが必要です。");
   const [roles, permissions, departments] = await database.batch([
     database
       .prepare(
-        "SELECT role_code FROM user_roles WHERE user_id = ? ORDER BY role_code",
+        "SELECT role_code FROM user_roles WHERE user_id = ? AND tenant_id = ? ORDER BY role_code",
       )
-      .bind(userId),
+      .bind(userId, user.tenant_id),
     database
       .prepare(
         `SELECT permission_code FROM (
-          SELECT rp.permission_code FROM user_roles ur JOIN role_permissions rp ON rp.role_code = ur.role_code WHERE ur.user_id = ?
-          UNION SELECT up.permission_code FROM user_permissions up WHERE up.user_id = ?
+          SELECT rp.permission_code FROM user_roles ur JOIN role_permissions rp ON rp.role_code = ur.role_code WHERE ur.user_id = ? AND ur.tenant_id = ?
+          UNION SELECT up.permission_code FROM user_permissions up WHERE up.user_id = ? AND up.tenant_id = ?
         ) ORDER BY permission_code`,
       )
-      .bind(userId, userId),
+      .bind(userId, user.tenant_id, userId, user.tenant_id),
     database
       .prepare(
         `SELECT d.id, d.department_code, d.name, d.unit_type, ud.is_primary
          FROM user_departments ud JOIN departments d ON d.id = ud.department_id
-         WHERE ud.user_id = ? AND d.archived_at IS NULL
+         WHERE ud.user_id = ? AND d.tenant_id = ? AND d.archived_at IS NULL
          ORDER BY ud.is_primary DESC, d.name`,
       )
-      .bind(userId),
+      .bind(userId, user.tenant_id),
   ]);
   return {
     id: user.id,
     user_id: user.user_id,
+    email: user.email,
     display_name: user.display_name,
     roles: ((roles.results ?? []) as Array<Record<string, unknown>>).map(
       (row) => String(row.role_code),
@@ -181,6 +233,13 @@ const userFor = async (
       is_primary: Boolean(row.is_primary),
     })),
     password_reset_required: Boolean(user.password_reset_required),
+    tenant: {
+      id: user.tenant_id,
+      tenant_code: user.tenant_code,
+      name: user.tenant_name,
+      status: user.tenant_status,
+      trial_expires_at: user.trial_expires_at,
+    },
   };
 };
 
@@ -188,15 +247,35 @@ export const currentWorkerUser = async (
   database: D1Database,
   cookieHeader: string | undefined,
 ) => {
-  const token = readCookie(cookieHeader);
+  const token = readWorkerCookie(cookieHeader);
   if (!token) return undefined;
   const session = await database
     .prepare(
-      "SELECT user_id FROM sessions WHERE token_hash = ? AND expires_at > ? AND revoked_at IS NULL",
+      `SELECT s.user_id,s.revoked_at,t.status AS tenant_status,t.trial_expires_at
+       FROM sessions s JOIN users u ON u.id=s.user_id AND u.tenant_id=s.tenant_id
+       JOIN tenants t ON t.id=s.tenant_id
+       WHERE s.token_hash=? AND s.expires_at>?`,
     )
-    .bind(await sha256(token), now())
-    .first<{ user_id: number }>();
-  return session ? userFor(database, session.user_id) : undefined;
+    .bind(await workerSha256(token), now())
+    .first<{
+      user_id: number;
+      revoked_at: string | null;
+      tenant_status: WorkerTenant["status"];
+      trial_expires_at: string | null;
+    }>();
+  if (!session) return undefined;
+  if (
+    session.revoked_at !== null &&
+    tenantIsAvailable({
+      id: 0,
+      tenant_code: "",
+      name: "",
+      status: session.tenant_status,
+      trial_expires_at: session.trial_expires_at,
+    })
+  )
+    return undefined;
+  return userFor(database, session.user_id);
 };
 
 export const registerWorkerAuthRoutes = (
@@ -204,23 +283,57 @@ export const registerWorkerAuthRoutes = (
 ) => {
   app.post("/api/v1/auth/login", async (context) => {
     const body = await readBody(context.req.raw);
-    const userId = typeof body.user_id === "string" ? body.user_id.trim() : "";
-    const password = validatePassword(body.password);
-    if (!userId)
+    const identifier =
+      typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+    const password = validateWorkerPassword(body.password);
+    if (!identifier)
       throw new ApiError(
         401,
         "INVALID_CREDENTIALS",
-        "ユーザーIDまたはパスワードが正しくありません。",
+        "メールアドレスまたはパスワードが正しくありません。",
       );
     const row = await context.env.DB.prepare(
-      "SELECT id, password_hash, password_salt, password_algorithm, status, locked_until, failed_login_count FROM users WHERE user_id = ? COLLATE NOCASE",
+      `SELECT u.id, u.tenant_id, u.email, u.email_verified_at, u.password_hash, u.password_salt,
+        u.password_algorithm, u.status, u.locked_until, u.failed_login_count,
+        t.status AS tenant_status, t.trial_expires_at
+       FROM users u JOIN tenants t ON t.id = u.tenant_id
+       WHERE u.email = ? COLLATE NOCASE`,
     )
-      .bind(userId)
+      .bind(identifier)
       .first<Record<string, unknown>>();
+    const tenant = row
+      ? {
+          id: Number(row.tenant_id),
+          tenant_code: "",
+          name: "",
+          status: String(row.tenant_status) as WorkerTenant["status"],
+          trial_expires_at:
+            row.trial_expires_at == null ? null : String(row.trial_expires_at),
+        }
+      : undefined;
+    if (
+      tenant?.status === "trial" &&
+      tenant.trial_expires_at !== null &&
+      tenant.trial_expires_at <= now()
+    ) {
+      const stoppedAt = now();
+      await context.env.DB.batch([
+        context.env.DB.prepare(
+          "UPDATE tenants SET status='suspended',updated_at=? WHERE id=? AND status='trial'",
+        ).bind(stoppedAt, tenant.id),
+        context.env.DB.prepare(
+          "UPDATE sessions SET revoked_at=? WHERE tenant_id=? AND revoked_at IS NULL",
+        ).bind(stoppedAt, tenant.id),
+      ]);
+      tenant.status = "suspended";
+    }
     const locked = row?.locked_until && String(row.locked_until) > now();
     const valid = Boolean(
       row &&
         row.status === "active" &&
+        (!row.email || row.email_verified_at) &&
+        tenant &&
+        tenantIsAvailable(tenant) &&
         !locked &&
         row.password_algorithm === "pbkdf2_sha256" &&
         constantTimeEqual(
@@ -229,9 +342,9 @@ export const registerWorkerAuthRoutes = (
         ),
     );
     await context.env.DB.prepare(
-      "INSERT INTO login_attempts (user_identifier, succeeded) VALUES (?, ?)",
+      "INSERT INTO login_attempts (tenant_id, user_identifier, succeeded) VALUES (?, ?, ?)",
     )
-      .bind(userId, valid ? 1 : 0)
+      .bind(tenant?.id ?? null, identifier, valid ? 1 : 0)
       .run();
     if (!valid) {
       if (row) {
@@ -241,76 +354,78 @@ export const registerWorkerAuthRoutes = (
             ? new Date(Date.now() + LOCK_MINUTES * 60_000).toISOString()
             : null;
         await context.env.DB.prepare(
-          "UPDATE users SET failed_login_count = ?, locked_until = ?, updated_at = ? WHERE id = ?",
+          "UPDATE users SET failed_login_count = ?, locked_until = ?, updated_at = ? WHERE id = ? AND tenant_id = ?",
         )
           .bind(
             lockedUntil ? 0 : failedCount,
             lockedUntil,
             now(),
             Number(row.id),
+            Number(row.tenant_id),
           )
           .run();
       }
       throw new ApiError(
         401,
         "INVALID_CREDENTIALS",
-        "ユーザーIDまたはパスワードが正しくありません。",
+        "メールアドレスまたはパスワードが正しくありません。",
       );
     }
-    const token = randomHex(32);
+    const token = randomWorkerHex(32);
     const expiresAt = new Date(
-      Date.now() + SESSION_SECONDS * 1000,
+      Date.now() + WORKER_SESSION_SECONDS * 1000,
     ).toISOString();
     await context.env.DB.batch([
       context.env.DB.prepare(
-        "UPDATE users SET failed_login_count = 0, locked_until = NULL, last_login_at = ?, updated_at = ? WHERE id = ?",
-      ).bind(now(), now(), Number(row!.id)),
+        "UPDATE users SET failed_login_count = 0, locked_until = NULL, last_login_at = ?, updated_at = ? WHERE id = ? AND tenant_id = ?",
+      ).bind(now(), now(), Number(row!.id), Number(row!.tenant_id)),
       context.env.DB.prepare(
-        "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)",
-      ).bind(await sha256(token), Number(row!.id), expiresAt),
+        "INSERT INTO sessions (token_hash, user_id, tenant_id, expires_at) VALUES (?, ?, ?, ?)",
+      ).bind(
+        await workerSha256(token),
+        Number(row!.id),
+        Number(row!.tenant_id),
+        expiresAt,
+      ),
     ]);
-    context.header("Set-Cookie", sessionCookie(token));
+    context.header("Set-Cookie", workerSessionCookie(token));
     return context.json({
       user: await userFor(context.env.DB, Number(row!.id)),
     });
   });
 
   app.get("/api/v1/auth/me", async (context) => {
-    const user = await currentWorkerUser(
+    const user = await requireWorkerUser(
       context.env.DB,
       context.req.header("Cookie"),
     );
-    if (!user)
-      throw new ApiError(401, "UNAUTHENTICATED", "ログインが必要です。");
     return context.json({ user });
   });
 
   app.post("/api/v1/auth/logout", async (context) => {
-    const token = readCookie(context.req.header("Cookie"));
+    const token = readWorkerCookie(context.req.header("Cookie"));
     if (token)
       await context.env.DB.prepare(
         "UPDATE sessions SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL",
       )
-        .bind(now(), await sha256(token))
+        .bind(now(), await workerSha256(token))
         .run();
-    context.header("Set-Cookie", sessionCookie("", 0));
+    context.header("Set-Cookie", workerSessionCookie("", 0));
     return context.body(null, 204);
   });
 
   app.post("/api/v1/auth/password", async (context) => {
-    const user = await currentWorkerUser(
+    const user = await requireWorkerUser(
       context.env.DB,
       context.req.header("Cookie"),
     );
-    if (!user)
-      throw new ApiError(401, "UNAUTHENTICATED", "ログインが必要です。");
     const body = await readBody(context.req.raw);
-    const currentPassword = validatePassword(body.current_password);
-    const newPassword = validatePassword(body.new_password);
+    const currentPassword = validateWorkerPassword(body.current_password);
+    const newPassword = validateWorkerPassword(body.new_password);
     const credential = await context.env.DB.prepare(
-      "SELECT password_hash, password_salt, password_algorithm FROM users WHERE id = ?",
+      "SELECT password_hash, password_salt, password_algorithm FROM users WHERE id = ? AND tenant_id = ?",
     )
-      .bind(user.id)
+      .bind(user.id, user.tenant.id)
       .first<Record<string, unknown>>();
     const verified = Boolean(
       credential &&
@@ -326,21 +441,21 @@ export const registerWorkerAuthRoutes = (
         "INVALID_CREDENTIALS",
         "現在のパスワードが正しくありません。",
       );
-    const salt = randomHex(16);
+    const salt = randomWorkerHex(16);
     const hash = await passwordHash(newPassword, salt);
     const changedAt = now();
     await context.env.DB.batch([
       context.env.DB.prepare(
-        "UPDATE users SET password_hash = ?, password_salt = ?, password_algorithm = 'pbkdf2_sha256', password_reset_required = 0, updated_at = ? WHERE id = ?",
-      ).bind(hash, salt, changedAt, user.id),
+        "UPDATE users SET password_hash = ?, password_salt = ?, password_algorithm = 'pbkdf2_sha256', password_reset_required = 0, updated_at = ? WHERE id = ? AND tenant_id = ?",
+      ).bind(hash, salt, changedAt, user.id, user.tenant.id),
       context.env.DB.prepare(
-        "UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL",
-      ).bind(changedAt, user.id),
+        "UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND tenant_id = ? AND revoked_at IS NULL",
+      ).bind(changedAt, user.id, user.tenant.id),
       context.env.DB.prepare(
-        "INSERT INTO audit_logs (actor_user_id, action, target_type, target_id, reason) VALUES (?, 'change_password', 'user', ?, 'password_reset')",
-      ).bind(user.id, String(user.id)),
+        "INSERT INTO audit_logs (tenant_id, actor_user_id, action, target_type, target_id, reason) VALUES (?, ?, 'change_password', 'user', ?, 'password_reset')",
+      ).bind(user.tenant.id, user.id, String(user.id)),
     ]);
-    context.header("Set-Cookie", sessionCookie("", 0));
+    context.header("Set-Cookie", workerSessionCookie("", 0));
     return context.body(null, 204);
   });
 };
@@ -351,6 +466,27 @@ export const requireWorkerUser = async (
 ) => {
   const user = await currentWorkerUser(database, cookieHeader);
   if (!user) throw new ApiError(401, "UNAUTHENTICATED", "ログインが必要です。");
+  if (
+    user.tenant.status === "trial" &&
+    user.tenant.trial_expires_at !== null &&
+    user.tenant.trial_expires_at <= now()
+  ) {
+    const stoppedAt = now();
+    await database.batch([
+      database
+        .prepare(
+          "UPDATE tenants SET status='suspended',updated_at=? WHERE id=? AND status='trial'",
+        )
+        .bind(stoppedAt, user.tenant.id),
+      database
+        .prepare(
+          "UPDATE sessions SET revoked_at=? WHERE tenant_id=? AND revoked_at IS NULL",
+        )
+        .bind(stoppedAt, user.tenant.id),
+    ]);
+    user.tenant.status = "suspended";
+  }
+  requireAvailableTenant(user.tenant);
   return user;
 };
 
@@ -375,7 +511,8 @@ export const workerAudit = (
 ) =>
   database
     .prepare(
-      "INSERT INTO audit_logs (actor_user_id, action, target_type, target_id, reason) VALUES (?, ?, ?, ?, ?)",
+      `INSERT INTO audit_logs (tenant_id, actor_user_id, action, target_type, target_id, reason)
+       SELECT tenant_id, ?, ?, ?, ?, ? FROM users WHERE id = ?`,
     )
     .bind(
       actorUserId,
@@ -383,4 +520,5 @@ export const workerAudit = (
       targetType,
       targetId === null ? null : String(targetId),
       reason ?? null,
+      actorUserId,
     );

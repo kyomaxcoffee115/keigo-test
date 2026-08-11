@@ -28,10 +28,16 @@ const bodyFor = async (request: Request) => {
     );
   }
 };
-const stocktakeFor = async (database: D1Database, id: number) => {
+const stocktakeFor = async (
+  database: D1Database,
+  tenantId: number,
+  id: number,
+) => {
   const row = await database
-    .prepare("SELECT id, location_id, status FROM stocktakes WHERE id = ?")
-    .bind(id)
+    .prepare(
+      "SELECT id, location_id, status FROM stocktakes WHERE id = ? AND tenant_id = ?",
+    )
+    .bind(id, tenantId)
     .first<Record<string, unknown>>();
   if (!row)
     throw new ApiError(404, "STOCKTAKE_NOT_FOUND", "棚卸が見つかりません。");
@@ -42,15 +48,20 @@ export const registerWorkerStocktakeRoutes = (
   app: Hono<{ Bindings: WorkerBindings }>,
 ) => {
   app.get("/api/v1/stocktakes", async (context) => {
-    await requireWorkerUser(context.env.DB, context.req.header("Cookie"));
+    const user = await requireWorkerUser(
+      context.env.DB,
+      context.req.header("Cookie"),
+    );
     const rows = await context.env.DB.prepare(
       `SELECT s.id, s.location_id, l.name AS location_name, s.status, s.baseline_at, s.created_at, s.completed_at,
        COUNT(DISTINCT e.asset_id) AS expected_count,
        COUNT(DISTINCT CASE WHEN sc.result_type = 'confirmed' THEN sc.asset_id END) AS confirmed_count
-       FROM stocktakes s JOIN locations l ON l.id = s.location_id
-       LEFT JOIN stocktake_expected_assets e ON e.stocktake_id = s.id
-       LEFT JOIN stocktake_scans sc ON sc.stocktake_id = s.id GROUP BY s.id ORDER BY s.created_at DESC LIMIT 200`,
-    ).all();
+       FROM stocktakes s JOIN locations l ON l.id = s.location_id AND l.tenant_id=s.tenant_id
+       LEFT JOIN stocktake_expected_assets e ON e.stocktake_id = s.id AND e.tenant_id=s.tenant_id
+       LEFT JOIN stocktake_scans sc ON sc.stocktake_id = s.id AND sc.tenant_id=s.tenant_id WHERE s.tenant_id=? GROUP BY s.id ORDER BY s.created_at DESC LIMIT 200`,
+    )
+      .bind(user.tenant.id)
+      .all();
     const items = rows.results ?? [];
     return context.json({
       items,
@@ -70,9 +81,9 @@ export const registerWorkerStocktakeRoutes = (
     const body = await bodyFor(context.req.raw);
     const locationId = positiveId(body.location_id, "場所ID");
     const location = await context.env.DB.prepare(
-      "SELECT 1 FROM locations WHERE id = ? AND is_active = 1 AND archived_at IS NULL",
+      "SELECT 1 FROM locations WHERE id = ? AND tenant_id=? AND is_active = 1 AND archived_at IS NULL",
     )
-      .bind(locationId)
+      .bind(locationId, user.tenant.id)
       .first();
     if (!location)
       throw new ApiError(
@@ -88,14 +99,14 @@ export const registerWorkerStocktakeRoutes = (
     const token = crypto.randomUUID();
     await context.env.DB.batch([
       context.env.DB.prepare(
-        "INSERT INTO stocktakes (location_id, status, started_by_user_id, baseline_at, request_token) VALUES (?, 'in_progress', ?, ?, ?)",
-      ).bind(locationId, user.id, baselineAt, token),
+        "INSERT INTO stocktakes (tenant_id, location_id, status, started_by_user_id, baseline_at, request_token) VALUES (?, ?, 'in_progress', ?, ?, ?)",
+      ).bind(user.tenant.id, locationId, user.id, baselineAt, token),
       context.env.DB.prepare(
-        `INSERT INTO stocktake_expected_assets (stocktake_id, asset_id, expected_location_id)
-         SELECT stocktakes.id, assets.id, assets.location_id FROM stocktakes, assets
+        `INSERT INTO stocktake_expected_assets (tenant_id, stocktake_id, asset_id, expected_location_id)
+         SELECT ?, stocktakes.id, assets.id, assets.location_id FROM stocktakes, assets
          WHERE stocktakes.request_token = ? AND assets.location_id = ?
-           AND assets.archived_at IS NULL AND assets.status NOT IN ('lost', 'retired', 'disposed', 'checked_out')`,
-      ).bind(token, locationId),
+           AND stocktakes.tenant_id=? AND assets.tenant_id=? AND assets.archived_at IS NULL AND assets.status NOT IN ('lost', 'retired', 'disposed', 'checked_out')`,
+      ).bind(user.tenant.id, token, locationId, user.tenant.id, user.tenant.id),
       workerAudit(
         context.env.DB,
         user.id,
@@ -105,9 +116,9 @@ export const registerWorkerStocktakeRoutes = (
       ),
     ]);
     const created = await context.env.DB.prepare(
-      "SELECT id FROM stocktakes WHERE request_token = ?",
+      "SELECT id FROM stocktakes WHERE request_token = ? AND tenant_id=?",
     )
-      .bind(token)
+      .bind(token, user.tenant.id)
       .first<{ id: number }>();
     if (!created)
       throw new ApiError(
@@ -116,9 +127,9 @@ export const registerWorkerStocktakeRoutes = (
         "棚卸を開始できませんでした。",
       );
     const count = await context.env.DB.prepare(
-      "SELECT COUNT(*) AS count FROM stocktake_expected_assets WHERE stocktake_id = ?",
+      "SELECT COUNT(*) AS count FROM stocktake_expected_assets WHERE stocktake_id = ? AND tenant_id=?",
     )
-      .bind(created.id)
+      .bind(created.id, user.tenant.id)
       .first<{ count: number }>();
     return context.json(
       {
@@ -133,22 +144,25 @@ export const registerWorkerStocktakeRoutes = (
   });
 
   app.get("/api/v1/stocktakes/:stocktakeId", async (context) => {
-    await requireWorkerUser(context.env.DB, context.req.header("Cookie"));
+    const user = await requireWorkerUser(
+      context.env.DB,
+      context.req.header("Cookie"),
+    );
     const id = positiveId(context.req.param("stocktakeId"), "棚卸ID");
     const [stocktake, expected, scans, discrepancies] =
       await context.env.DB.batch([
         context.env.DB.prepare(
-          "SELECT s.*, l.name AS location_name FROM stocktakes s JOIN locations l ON l.id = s.location_id WHERE s.id = ?",
-        ).bind(id),
+          "SELECT s.*, l.name AS location_name FROM stocktakes s JOIN locations l ON l.id = s.location_id AND l.tenant_id=s.tenant_id WHERE s.id = ? AND s.tenant_id=?",
+        ).bind(id, user.tenant.id),
         context.env.DB.prepare(
-          `SELECT a.id, a.asset_code, a.name, e.expected_location_id, CASE WHEN EXISTS (SELECT 1 FROM stocktake_scans sc WHERE sc.stocktake_id = e.stocktake_id AND sc.asset_id = e.asset_id AND sc.result_type = 'confirmed') THEN 'confirmed' ELSE 'unconfirmed' END AS result FROM stocktake_expected_assets e JOIN assets a ON a.id = e.asset_id WHERE e.stocktake_id = ? ORDER BY a.asset_code`,
-        ).bind(id),
+          `SELECT a.id, a.asset_code, a.name, e.expected_location_id, CASE WHEN EXISTS (SELECT 1 FROM stocktake_scans sc WHERE sc.stocktake_id = e.stocktake_id AND sc.tenant_id=e.tenant_id AND sc.asset_id = e.asset_id AND sc.result_type = 'confirmed') THEN 'confirmed' ELSE 'unconfirmed' END AS result FROM stocktake_expected_assets e JOIN assets a ON a.id = e.asset_id AND a.tenant_id=e.tenant_id WHERE e.stocktake_id = ? AND e.tenant_id=? ORDER BY a.asset_code`,
+        ).bind(id, user.tenant.id),
         context.env.DB.prepare(
-          "SELECT id, asset_id, scanned_code, result_type, scanned_by_user_id, created_at FROM stocktake_scans WHERE stocktake_id = ? ORDER BY id",
-        ).bind(id),
+          "SELECT id, asset_id, scanned_code, result_type, scanned_by_user_id, created_at FROM stocktake_scans WHERE stocktake_id = ? AND tenant_id=? ORDER BY id",
+        ).bind(id, user.tenant.id),
         context.env.DB.prepare(
-          "SELECT id, asset_id, discrepancy_type, resolution, resolved_by_user_id, resolved_at FROM discrepancies WHERE stocktake_id = ? ORDER BY id",
-        ).bind(id),
+          "SELECT id, asset_id, discrepancy_type, resolution, resolved_by_user_id, resolved_at FROM discrepancies WHERE stocktake_id = ? AND tenant_id=? ORDER BY id",
+        ).bind(id, user.tenant.id),
       ]);
     const row = stocktake.results?.[0];
     if (!row)
@@ -168,7 +182,7 @@ export const registerWorkerStocktakeRoutes = (
       "stocktakes.manage",
     );
     const id = positiveId(context.req.param("stocktakeId"), "棚卸ID");
-    const stocktake = await stocktakeFor(context.env.DB, id);
+    const stocktake = await stocktakeFor(context.env.DB, user.tenant.id, id);
     if (!["in_progress", "resolving"].includes(String(stocktake.status)))
       throw new ApiError(
         409,
@@ -188,11 +202,11 @@ export const registerWorkerStocktakeRoutes = (
       );
     const [duplicate, asset] = await context.env.DB.batch([
       context.env.DB.prepare(
-        "SELECT 1 FROM stocktake_scans WHERE stocktake_id = ? AND scanned_code = ?",
-      ).bind(id, code),
+        "SELECT 1 FROM stocktake_scans WHERE stocktake_id = ? AND tenant_id=? AND scanned_code = ?",
+      ).bind(id, user.tenant.id, code),
       context.env.DB.prepare(
-        "SELECT id FROM assets WHERE asset_code = ? AND archived_at IS NULL",
-      ).bind(code),
+        "SELECT id FROM assets WHERE asset_code = ? AND tenant_id=? AND archived_at IS NULL",
+      ).bind(code, user.tenant.id),
     ]);
     const found = asset.results?.[0] as { id: number } | undefined;
     let resultType = "unregistered";
@@ -200,23 +214,23 @@ export const registerWorkerStocktakeRoutes = (
     else if (
       found &&
       (await context.env.DB.prepare(
-        "SELECT 1 FROM stocktake_expected_assets WHERE stocktake_id = ? AND asset_id = ?",
+        "SELECT 1 FROM stocktake_expected_assets WHERE stocktake_id = ? AND tenant_id=? AND asset_id = ?",
       )
-        .bind(id, found.id)
+        .bind(id, user.tenant.id, found.id)
         .first())
     )
       resultType = "confirmed";
     else if (found) resultType = "unexpected_location";
     const statements: D1PreparedStatement[] = [
       context.env.DB.prepare(
-        "INSERT INTO stocktake_scans (stocktake_id, asset_id, scanned_code, result_type, scanned_by_user_id) VALUES (?, ?, ?, ?, ?)",
-      ).bind(id, found?.id ?? null, code, resultType, user.id),
+        "INSERT INTO stocktake_scans (tenant_id,stocktake_id, asset_id, scanned_code, result_type, scanned_by_user_id) VALUES (?, ?, ?, ?, ?, ?)",
+      ).bind(user.tenant.id, id, found?.id ?? null, code, resultType, user.id),
     ];
     if (["unexpected_location", "unregistered"].includes(resultType))
       statements.push(
         context.env.DB.prepare(
-          "INSERT INTO discrepancies (stocktake_id, asset_id, discrepancy_type) VALUES (?, ?, ?)",
-        ).bind(id, found?.id ?? null, resultType),
+          "INSERT INTO discrepancies (tenant_id,stocktake_id, asset_id, discrepancy_type) VALUES (?, ?, ?, ?)",
+        ).bind(user.tenant.id, id, found?.id ?? null, resultType),
       );
     statements.push(
       workerAudit(
@@ -256,7 +270,11 @@ export const registerWorkerStocktakeRoutes = (
         context.req.param("discrepancyId"),
         "差異ID",
       );
-      const stocktake = await stocktakeFor(context.env.DB, stocktakeId);
+      const stocktake = await stocktakeFor(
+        context.env.DB,
+        user.tenant.id,
+        stocktakeId,
+      );
       if (!["in_progress", "resolving"].includes(String(stocktake.status)))
         throw new ApiError(
           409,
@@ -273,7 +291,7 @@ export const registerWorkerStocktakeRoutes = (
           "解消理由を1〜500文字で指定してください。",
         );
       const result = await context.env.DB.prepare(
-        "UPDATE discrepancies SET resolution = ?, resolved_by_user_id = ?, resolved_at = ? WHERE id = ? AND stocktake_id = ? AND resolved_at IS NULL",
+        "UPDATE discrepancies SET resolution = ?, resolved_by_user_id = ?, resolved_at = ? WHERE id = ? AND stocktake_id = ? AND tenant_id=? AND resolved_at IS NULL",
       )
         .bind(
           resolution,
@@ -281,6 +299,7 @@ export const registerWorkerStocktakeRoutes = (
           new Date().toISOString(),
           discrepancyId,
           stocktakeId,
+          user.tenant.id,
         )
         .run();
       if (result.meta.changes !== 1)
@@ -298,8 +317,10 @@ export const registerWorkerStocktakeRoutes = (
         resolution,
       ).run();
       return context.json(
-        await context.env.DB.prepare("SELECT * FROM discrepancies WHERE id = ?")
-          .bind(discrepancyId)
+        await context.env.DB.prepare(
+          "SELECT * FROM discrepancies WHERE id = ? AND tenant_id=?",
+        )
+          .bind(discrepancyId, user.tenant.id)
           .first(),
       );
     },
@@ -312,7 +333,7 @@ export const registerWorkerStocktakeRoutes = (
       "stocktakes.manage",
     );
     const id = positiveId(context.req.param("stocktakeId"), "棚卸ID");
-    const stocktake = await stocktakeFor(context.env.DB, id);
+    const stocktake = await stocktakeFor(context.env.DB, user.tenant.id, id);
     if (!["in_progress", "resolving"].includes(String(stocktake.status)))
       throw new ApiError(
         409,
@@ -320,23 +341,23 @@ export const registerWorkerStocktakeRoutes = (
         "確定または取消済みの棚卸は変更できません。",
       );
     await context.env.DB.prepare(
-      `INSERT INTO discrepancies (stocktake_id, asset_id, discrepancy_type)
-       SELECT e.stocktake_id, e.asset_id, 'missing' FROM stocktake_expected_assets e
-       WHERE e.stocktake_id = ? AND NOT EXISTS (SELECT 1 FROM stocktake_scans s WHERE s.stocktake_id = e.stocktake_id AND s.asset_id = e.asset_id AND s.result_type = 'confirmed')
-       AND NOT EXISTS (SELECT 1 FROM discrepancies d WHERE d.stocktake_id = e.stocktake_id AND d.asset_id = e.asset_id AND d.discrepancy_type = 'missing')`,
+      `INSERT INTO discrepancies (tenant_id,stocktake_id, asset_id, discrepancy_type)
+       SELECT e.tenant_id,e.stocktake_id, e.asset_id, 'missing' FROM stocktake_expected_assets e
+       WHERE e.stocktake_id = ? AND e.tenant_id=? AND NOT EXISTS (SELECT 1 FROM stocktake_scans s WHERE s.stocktake_id = e.stocktake_id AND s.tenant_id=e.tenant_id AND s.asset_id = e.asset_id AND s.result_type = 'confirmed')
+       AND NOT EXISTS (SELECT 1 FROM discrepancies d WHERE d.stocktake_id = e.stocktake_id AND d.tenant_id=e.tenant_id AND d.asset_id = e.asset_id AND d.discrepancy_type = 'missing')`,
     )
-      .bind(id)
+      .bind(id, user.tenant.id)
       .run();
     const unresolved = await context.env.DB.prepare(
-      "SELECT COUNT(*) AS count FROM discrepancies WHERE stocktake_id = ? AND resolved_at IS NULL",
+      "SELECT COUNT(*) AS count FROM discrepancies WHERE stocktake_id = ? AND tenant_id=? AND resolved_at IS NULL",
     )
-      .bind(id)
+      .bind(id, user.tenant.id)
       .first<{ count: number }>();
     if (Number(unresolved?.count ?? 0) > 0) {
       await context.env.DB.prepare(
-        "UPDATE stocktakes SET status = 'resolving' WHERE id = ?",
+        "UPDATE stocktakes SET status = 'resolving' WHERE id = ? AND tenant_id=?",
       )
-        .bind(id)
+        .bind(id, user.tenant.id)
         .run();
       throw new ApiError(
         409,
@@ -349,8 +370,8 @@ export const registerWorkerStocktakeRoutes = (
     const response = { id, status: "completed", completed_at: completedAt };
     await context.env.DB.batch([
       context.env.DB.prepare(
-        "UPDATE stocktakes SET status = 'completed', completed_by_user_id = ?, completed_at = ? WHERE id = ?",
-      ).bind(user.id, completedAt, id),
+        "UPDATE stocktakes SET status = 'completed', completed_by_user_id = ?, completed_at = ? WHERE id = ? AND tenant_id=?",
+      ).bind(user.id, completedAt, id, user.tenant.id),
       workerAudit(
         context.env.DB,
         user.id,

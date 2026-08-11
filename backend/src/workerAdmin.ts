@@ -1,7 +1,6 @@
 import type { Hono } from "hono";
 import { ApiError } from "./errors.js";
 import {
-  createWorkerCredential,
   requireWorkerPermission,
   requireWorkerUser,
   workerAudit,
@@ -59,8 +58,8 @@ export const registerWorkerAdminRoutes = (
     const displayName = text(body, "display_name", 1, 50);
     await context.env.DB.batch([
       context.env.DB.prepare(
-        "UPDATE users SET display_name=?, updated_at=? WHERE id=?",
-      ).bind(displayName, new Date().toISOString(), user.id),
+        "UPDATE users SET display_name=?, updated_at=? WHERE id=? AND tenant_id=?",
+      ).bind(displayName, new Date().toISOString(), user.id, user.tenant.id),
       workerAudit(context.env.DB, user.id, "update_profile", "user", user.id),
     ]);
     return context.json({ user: { ...user, display_name: displayName } });
@@ -71,9 +70,9 @@ export const registerWorkerAdminRoutes = (
       context.req.header("Cookie"),
     );
     const rows = await context.env.DB.prepare(
-      "SELECT id,request_type,requested_value,reason,status,review_reason,created_at,reviewed_at FROM access_requests WHERE requester_user_id=? ORDER BY id DESC",
+      "SELECT id,request_type,requested_value,reason,status,review_reason,created_at,reviewed_at FROM access_requests WHERE requester_user_id=? AND tenant_id=? ORDER BY id DESC",
     )
-      .bind(user.id)
+      .bind(user.id, user.tenant.id)
       .all();
     return context.json({ items: rows.results ?? [] });
   });
@@ -96,9 +95,9 @@ export const registerWorkerAdminRoutes = (
         "変更希望が正しくありません。",
       );
     const created = await context.env.DB.prepare(
-      "INSERT INTO access_requests (requester_user_id,request_type,requested_value,reason) VALUES (?,?,?,?) RETURNING id,status,created_at",
+      "INSERT INTO access_requests (tenant_id,requester_user_id,request_type,requested_value,reason) VALUES (?,?,?,?,?) RETURNING id,status,created_at",
     )
-      .bind(user.id, requestType, requested, reason)
+      .bind(user.tenant.id, user.id, requestType, requested, reason)
       .first<Record<string, unknown>>();
     return context.json(
       {
@@ -111,14 +110,16 @@ export const registerWorkerAdminRoutes = (
     );
   });
   app.get("/api/v1/admin/users", async (context) => {
-    await requireWorkerPermission(
+    const admin = await requireWorkerPermission(
       context.env.DB,
       context.req.header("Cookie"),
       "users.manage",
     );
     const rows = await context.env.DB.prepare(
-      "SELECT u.id,u.user_id,u.display_name,u.status,u.last_login_at,u.created_at,ur.role_code FROM users u LEFT JOIN user_roles ur ON ur.user_id=u.id WHERE u.archived_at IS NULL ORDER BY u.user_id COLLATE NOCASE",
-    ).all<Record<string, unknown>>();
+      "SELECT u.id,u.user_id,u.email,u.email_verified_at,u.display_name,u.status,u.last_login_at,u.created_at,ur.role_code FROM users u LEFT JOIN user_roles ur ON ur.user_id=u.id AND ur.tenant_id=u.tenant_id WHERE u.tenant_id=? AND u.archived_at IS NULL ORDER BY u.user_id COLLATE NOCASE",
+    )
+      .bind(admin.tenant.id)
+      .all<Record<string, unknown>>();
     const items = await Promise.all(
       (rows.results ?? []).map(async (row) => ({
         ...row,
@@ -126,9 +127,9 @@ export const registerWorkerAdminRoutes = (
         departments:
           (
             await context.env.DB.prepare(
-              "SELECT d.id,d.department_code,d.name,d.unit_type,ud.is_primary FROM user_departments ud JOIN departments d ON d.id=ud.department_id WHERE ud.user_id=? AND d.archived_at IS NULL ORDER BY ud.is_primary DESC,d.name",
+              "SELECT d.id,d.department_code,d.name,d.unit_type,ud.is_primary FROM user_departments ud JOIN departments d ON d.id=ud.department_id AND d.tenant_id=ud.tenant_id WHERE ud.user_id=? AND ud.tenant_id=? AND d.archived_at IS NULL ORDER BY ud.is_primary DESC,d.name",
             )
-              .bind(Number(row.id))
+              .bind(Number(row.id), admin.tenant.id)
               .all()
           ).results ?? [],
       })),
@@ -142,45 +143,16 @@ export const registerWorkerAdminRoutes = (
     });
   });
   app.post("/api/v1/admin/users", async (context) => {
-    const admin = await requireWorkerPermission(
+    await requireWorkerPermission(
       context.env.DB,
       context.req.header("Cookie"),
       "users.manage",
     );
-    const body = await bodyFor(context.req.raw);
-    const userId = text(body, "user_id", 3, 50);
-    const displayName = text(body, "display_name", 1, 50);
-    const role = text(body, "role", 1, 30);
-    if (!/^[A-Za-z0-9._-]+$/.test(userId) || !validRoles.includes(role))
-      throw new ApiError(
-        400,
-        "VALIDATION_ERROR",
-        "ユーザーIDまたはロールが正しくありません。",
-      );
-    const credential = await createWorkerCredential(body.password);
-    try {
-      await context.env.DB.batch([
-        context.env.DB.prepare(
-          "INSERT INTO users (user_id,display_name,password_hash,password_salt,password_algorithm,password_reset_required) VALUES (?,?,?,?,'pbkdf2_sha256',1)",
-        ).bind(userId, displayName, credential.hash, credential.salt),
-        context.env.DB.prepare(
-          "INSERT INTO user_roles (user_id,role_code) SELECT id,? FROM users WHERE user_id=?",
-        ).bind(role, userId),
-        workerAudit(context.env.DB, admin.id, "create_user", "user", userId),
-      ]);
-    } catch {
-      throw new ApiError(
-        409,
-        "USER_ID_EXISTS",
-        "ユーザーIDはすでに使用されています。",
-      );
-    }
-    const created = await context.env.DB.prepare(
-      "SELECT id,user_id,display_name FROM users WHERE user_id=?",
-    )
-      .bind(userId)
-      .first<Record<string, unknown>>();
-    return context.json({ ...created, roles: [role] }, 201);
+    throw new ApiError(
+      410,
+      "PASSWORD_USER_CREATION_REMOVED",
+      "ユーザー作成はメール招待APIを使用してください。",
+    );
   });
   app.patch("/api/v1/admin/users/:userId", async (context) => {
     const admin = await requireWorkerPermission(
@@ -204,20 +176,20 @@ export const registerWorkerAdminRoutes = (
         "自分自身を停止することはできません。",
       );
     const target = await context.env.DB.prepare(
-      "SELECT status FROM users WHERE id=? AND archived_at IS NULL",
+      "SELECT status FROM users WHERE id=? AND tenant_id=? AND archived_at IS NULL",
     )
-      .bind(userId)
+      .bind(userId, admin.tenant.id)
       .first<{ status: string }>();
     if (!target)
       throw new ApiError(404, "USER_NOT_FOUND", "ユーザーが見つかりません。");
     const now = new Date().toISOString();
     const results = await context.env.DB.batch([
       context.env.DB.prepare(
-        "UPDATE users SET status=?,updated_at=? WHERE id=?",
-      ).bind(status, now, userId),
+        "UPDATE users SET status=?,updated_at=? WHERE id=? AND tenant_id=?",
+      ).bind(status, now, userId, admin.tenant.id),
       context.env.DB.prepare(
-        "UPDATE sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL AND ?='suspended'",
-      ).bind(now, userId, status),
+        "UPDATE sessions SET revoked_at=? WHERE user_id=? AND tenant_id=? AND revoked_at IS NULL AND ?='suspended'",
+      ).bind(now, userId, admin.tenant.id, status),
       workerAudit(
         context.env.DB,
         admin.id,
@@ -233,15 +205,15 @@ export const registerWorkerAdminRoutes = (
     });
   });
   app.get("/api/v1/admin/sessions", async (context) => {
-    await requireWorkerPermission(
+    const admin = await requireWorkerPermission(
       context.env.DB,
       context.req.header("Cookie"),
       "users.manage",
     );
     const rows = await context.env.DB.prepare(
-      "SELECT s.id,s.user_id,u.user_id AS login_user_id,u.display_name,s.created_at,s.expires_at,s.revoked_at,CASE WHEN s.revoked_at IS NULL AND s.expires_at>? THEN 1 ELSE 0 END AS is_active FROM sessions s JOIN users u ON u.id=s.user_id ORDER BY s.created_at DESC LIMIT 200",
+      "SELECT s.id,s.user_id,u.user_id AS login_user_id,u.display_name,s.created_at,s.expires_at,s.revoked_at,CASE WHEN s.revoked_at IS NULL AND s.expires_at>? THEN 1 ELSE 0 END AS is_active FROM sessions s JOIN users u ON u.id=s.user_id AND u.tenant_id=s.tenant_id WHERE s.tenant_id=? ORDER BY s.created_at DESC LIMIT 200",
     )
-      .bind(new Date().toISOString())
+      .bind(new Date().toISOString(), admin.tenant.id)
       .all();
     const items = rows.results ?? [];
     return context.json({
@@ -260,9 +232,9 @@ export const registerWorkerAdminRoutes = (
     );
     const sessionId = id(context.req.param("sessionId"));
     const result = await context.env.DB.prepare(
-      "UPDATE sessions SET revoked_at=? WHERE id=? AND revoked_at IS NULL",
+      "UPDATE sessions SET revoked_at=? WHERE id=? AND tenant_id=? AND revoked_at IS NULL",
     )
-      .bind(new Date().toISOString(), sessionId)
+      .bind(new Date().toISOString(), sessionId, admin.tenant.id)
       .run();
     if (!result.meta.changes)
       throw new ApiError(
@@ -311,9 +283,9 @@ export const registerWorkerAdminRoutes = (
       );
     if (ids.length) {
       const rows = await context.env.DB.prepare(
-        `SELECT id FROM departments WHERE id IN (${ids.map(() => "?").join(",")}) AND archived_at IS NULL`,
+        `SELECT id FROM departments WHERE id IN (${ids.map(() => "?").join(",")}) AND tenant_id=? AND archived_at IS NULL`,
       )
-        .bind(...ids)
+        .bind(...ids, admin.tenant.id)
         .all();
       if ((rows.results?.length ?? 0) !== ids.length)
         throw new ApiError(
@@ -324,12 +296,17 @@ export const registerWorkerAdminRoutes = (
     }
     await context.env.DB.batch([
       context.env.DB.prepare(
-        "DELETE FROM user_departments WHERE user_id=?",
-      ).bind(userId),
+        "DELETE FROM user_departments WHERE user_id=? AND tenant_id=?",
+      ).bind(userId, admin.tenant.id),
       ...ids.map((departmentId) =>
         context.env.DB.prepare(
-          "INSERT INTO user_departments (user_id,department_id,is_primary) VALUES (?,?,?)",
-        ).bind(userId, departmentId, departmentId === primary ? 1 : 0),
+          "INSERT INTO user_departments (tenant_id,user_id,department_id,is_primary) VALUES (?,?,?,?)",
+        ).bind(
+          admin.tenant.id,
+          userId,
+          departmentId,
+          departmentId === primary ? 1 : 0,
+        ),
       ),
       workerAudit(
         context.env.DB,
@@ -346,14 +323,16 @@ export const registerWorkerAdminRoutes = (
     });
   });
   app.get("/api/v1/admin/access-requests", async (context) => {
-    await requireWorkerPermission(
+    const admin = await requireWorkerPermission(
       context.env.DB,
       context.req.header("Cookie"),
       "users.manage",
     );
     const rows = await context.env.DB.prepare(
-      "SELECT ar.id,ar.requester_user_id,u.user_id,u.display_name,ar.request_type,ar.requested_value,ar.reason,ar.status,ar.review_reason,ar.created_at,ar.reviewed_at FROM access_requests ar JOIN users u ON u.id=ar.requester_user_id ORDER BY ar.status='pending' DESC,ar.id DESC LIMIT 200",
-    ).all();
+      "SELECT ar.id,ar.requester_user_id,u.user_id,u.display_name,ar.request_type,ar.requested_value,ar.reason,ar.status,ar.review_reason,ar.created_at,ar.reviewed_at FROM access_requests ar JOIN users u ON u.id=ar.requester_user_id AND u.tenant_id=ar.tenant_id WHERE ar.tenant_id=? ORDER BY ar.status='pending' DESC,ar.id DESC LIMIT 200",
+    )
+      .bind(admin.tenant.id)
+      .all();
     return context.json({ items: rows.results ?? [] });
   });
   app.post(
@@ -375,9 +354,9 @@ export const registerWorkerAdminRoutes = (
           "審査結果が正しくありません。",
         );
       const request = await context.env.DB.prepare(
-        "SELECT requester_user_id,request_type,requested_value,status FROM access_requests WHERE id=?",
+        "SELECT requester_user_id,request_type,requested_value,status FROM access_requests WHERE id=? AND tenant_id=?",
       )
-        .bind(requestId)
+        .bind(requestId, admin.tenant.id)
         .first<Record<string, unknown>>();
       if (!request)
         throw new ApiError(
@@ -396,11 +375,12 @@ export const registerWorkerAdminRoutes = (
         if (request.request_type === "role")
           statements.push(
             context.env.DB.prepare(
-              "DELETE FROM user_roles WHERE user_id=?",
-            ).bind(Number(request.requester_user_id)),
+              "DELETE FROM user_roles WHERE user_id=? AND tenant_id=?",
+            ).bind(Number(request.requester_user_id), admin.tenant.id),
             context.env.DB.prepare(
-              "INSERT INTO user_roles (user_id,role_code) VALUES (?,?)",
+              "INSERT INTO user_roles (tenant_id,user_id,role_code) VALUES (?,?,?)",
             ).bind(
+              admin.tenant.id,
               Number(request.requester_user_id),
               String(request.requested_value),
             ),
@@ -408,8 +388,9 @@ export const registerWorkerAdminRoutes = (
         else
           statements.push(
             context.env.DB.prepare(
-              "INSERT OR IGNORE INTO user_permissions (user_id,permission_code,granted_by_user_id) VALUES (?,?,?)",
+              "INSERT OR IGNORE INTO user_permissions (tenant_id,user_id,permission_code,granted_by_user_id) VALUES (?,?,?,?)",
             ).bind(
+              admin.tenant.id,
               Number(request.requester_user_id),
               String(request.requested_value),
               admin.id,
@@ -418,8 +399,15 @@ export const registerWorkerAdminRoutes = (
       }
       statements.push(
         context.env.DB.prepare(
-          "UPDATE access_requests SET status=?,reviewed_by_user_id=?,review_reason=?,reviewed_at=? WHERE id=?",
-        ).bind(decision, admin.id, reason, new Date().toISOString(), requestId),
+          "UPDATE access_requests SET status=?,reviewed_by_user_id=?,review_reason=?,reviewed_at=? WHERE id=? AND tenant_id=?",
+        ).bind(
+          decision,
+          admin.id,
+          reason,
+          new Date().toISOString(),
+          requestId,
+          admin.tenant.id,
+        ),
         workerAudit(
           context.env.DB,
           admin.id,

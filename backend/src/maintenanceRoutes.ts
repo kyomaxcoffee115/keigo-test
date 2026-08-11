@@ -84,7 +84,7 @@ const save = (
 ) =>
   database
     .prepare(
-      "INSERT INTO idempotency_records (idempotency_key, user_id, request_hash, response_status, response_body) VALUES (?, ?, ?, ?, ?)",
+      "INSERT INTO idempotency_records (tenant_id,idempotency_key,user_id,request_hash,response_status,response_body) VALUES (1,?,?,?,?,?)",
     )
     .run(key, userId, JSON.stringify(body), status, JSON.stringify(result));
 
@@ -169,7 +169,7 @@ export const registerMaintenanceRoutes = (app: Hono, database: AppDatabase) => {
     try {
       const inserted = database
         .prepare(
-          "INSERT INTO maintenance_records (asset_id, status, vendor_name, symptom, estimated_cost, opened_at, created_by_user_id) VALUES (?, 'in_progress', ?, ?, ?, ?, ?)",
+          "INSERT INTO maintenance_records (tenant_id,asset_id,status,vendor_name,symptom,estimated_cost,opened_at,created_by_user_id) VALUES (1,?,'in_progress',?,?,?,?,?)",
         )
         .run(assetId, vendor, symptom, estimated, now, user.id);
       database
@@ -179,7 +179,7 @@ export const registerMaintenanceRoutes = (app: Hono, database: AppDatabase) => {
         .run(now, assetId);
       database
         .prepare(
-          "INSERT INTO asset_movements (asset_id, movement_type, from_location_id, external_destination, reason, actor_user_id) VALUES (?, 'maintenance_out', ?, ?, ?, ?)",
+          "INSERT INTO asset_movements (tenant_id,asset_id,movement_type,from_location_id,external_destination,reason,actor_user_id) VALUES (1,?,'maintenance_out',?,?,?,?)",
         )
         .run(
           assetId,
@@ -262,7 +262,7 @@ export const registerMaintenanceRoutes = (app: Hono, database: AppDatabase) => {
         .run(locationId, nextInspection, now, Number(record.asset_id));
       database
         .prepare(
-          "INSERT INTO asset_movements (asset_id, movement_type, to_location_id, external_destination, reason, actor_user_id) VALUES (?, 'maintenance_return', ?, ?, ?, ?)",
+          "INSERT INTO asset_movements (tenant_id,asset_id,movement_type,to_location_id,external_destination,reason,actor_user_id) VALUES (1,?,'maintenance_return',?,?,?,?)",
         )
         .run(
           Number(record.asset_id),
@@ -361,7 +361,7 @@ export const registerMaintenanceRoutes = (app: Hono, database: AppDatabase) => {
     try {
       const inserted = database
         .prepare(
-          "INSERT INTO incidents (asset_id, incident_type, occurred_at, location_text, description, reported_by_user_id, resolved_at, resolution) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+          "INSERT INTO incidents (tenant_id,asset_id,incident_type,occurred_at,location_text,description,reported_by_user_id,resolved_at,resolution) VALUES (1,?,?,?,?,?,?,?,?)",
         )
         .run(
           assetId,
@@ -392,7 +392,7 @@ export const registerMaintenanceRoutes = (app: Hono, database: AppDatabase) => {
       if (["lost", "stolen", "found"].includes(incidentType))
         database
           .prepare(
-            "INSERT INTO asset_movements (asset_id, movement_type, from_location_id, to_location_id, reason, actor_user_id) VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO asset_movements (tenant_id,asset_id,movement_type,from_location_id,to_location_id,reason,actor_user_id) VALUES (1,?,?,?,?,?,?)",
           )
           .run(
             assetId,

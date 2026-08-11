@@ -1,9 +1,13 @@
-# このファイルを wrangler.toml へコピーし、D1作成後のIDとドメインを設定する。
-# Worker実装のD1移植が完了するまでは deploy しない。
-name = "cinegu-equipment-staging"
+# このファイルを wrangler.toml へコピーし、Cloudflare D1作成後のIDを設定する。
+# 本番専用の構成であるため、検証環境が必要な場合は別のWorker/D1を明示的に作成する。
+name = "cinegu-equipment"
 main = "src/worker.ts"
 compatibility_date = "2026-08-09"
 compatibility_flags = ["nodejs_compat"]
+
+[vars]
+RESEND_FROM_EMAIL = "REPLACE_WITH_VERIFIED_SENDER"
+PUBLIC_APP_URL = "https://REPLACE_WITH_WORKER_URL"
 
 [assets]
 directory = "../viewer/dist"
@@ -11,21 +15,11 @@ not_found_handling = "single-page-application"
 
 [[d1_databases]]
 binding = "DB"
-database_name = "cinegu-staging"
-database_id = "REPLACE_WITH_STAGING_D1_DATABASE_ID"
-migrations_dir = "migrations"
-
-# 本番では別のD1を必ず指定する。値はCloudflare上でD1を作成してから設定する。
-[env.production]
-name = "cinegu-equipment-production"
-
-[[env.production.d1_databases]]
-binding = "DB"
 database_name = "cinegu-production"
 database_id = "REPLACE_WITH_PRODUCTION_D1_DATABASE_ID"
 migrations_dir = "migrations"
 
 # 独自ドメインの例。実ドメイン確定後に有効化する。
-# [[env.production.routes]]
+# [[routes]]
 # pattern = "cinegu.example.com"
 # custom_domain = true

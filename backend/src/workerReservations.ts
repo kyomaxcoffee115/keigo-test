@@ -73,14 +73,15 @@ const assetCodes = (body: Record<string, unknown>) => {
 
 const existingIdempotency = async (
   database: D1Database,
+  tenantId: number,
   key: string,
   body: Record<string, unknown>,
 ) => {
   const row = await database
     .prepare(
-      "SELECT request_hash, response_status, response_body FROM idempotency_records WHERE idempotency_key = ?",
+      "SELECT request_hash, response_status, response_body FROM idempotency_records WHERE idempotency_key = ? AND tenant_id = ?",
     )
-    .bind(key)
+    .bind(key, tenantId)
     .first<{
       request_hash: string;
       response_status: number;
@@ -96,9 +97,16 @@ const existingIdempotency = async (
   return { status: row.response_status, body: JSON.parse(row.response_body) };
 };
 
-const relatedAssetIds = async (database: D1Database, selectedIds: number[]) => {
+const relatedAssetIds = async (
+  database: D1Database,
+  tenantId: number,
+  selectedIds: number[],
+) => {
   const relations = await database
-    .prepare("SELECT parent_asset_id, child_asset_id FROM asset_relations")
+    .prepare(
+      "SELECT parent_asset_id, child_asset_id FROM asset_relations WHERE tenant_id = ?",
+    )
+    .bind(tenantId)
     .all<{ parent_asset_id: number; child_asset_id: number }>();
   const neighbours = new Map<number, number[]>();
   for (const relation of relations.results ?? []) {
@@ -130,11 +138,16 @@ export const registerWorkerReservationRoutes = (
   app: Hono<{ Bindings: WorkerBindings }>,
 ) => {
   app.get("/api/v1/projects", async (context) => {
-    await requireWorkerUser(context.env.DB, context.req.header("Cookie"));
+    const user = await requireWorkerUser(
+      context.env.DB,
+      context.req.header("Cookie"),
+    );
     const rows = await context.env.DB.prepare(
       `SELECT id, project_code, name, shooting_location, starts_at, ends_at,
-       owner_user_id, notes, version FROM projects ORDER BY starts_at DESC LIMIT 200`,
-    ).all();
+       owner_user_id, notes, version FROM projects WHERE tenant_id = ? ORDER BY starts_at DESC LIMIT 200`,
+    )
+      .bind(user.tenant.id)
+      .all();
     const items = rows.results ?? [];
     return context.json({
       items,
@@ -170,15 +183,16 @@ export const registerWorkerReservationRoutes = (
         : jst.getUTCFullYear() - 1;
     const prefix = `PJ-${year}-`;
     const last = await context.env.DB.prepare(
-      "SELECT MAX(CAST(substr(project_code,9) AS INTEGER)) AS sequence FROM projects WHERE project_code LIKE ?",
+      "SELECT MAX(CAST(substr(project_code,9) AS INTEGER)) AS sequence FROM projects WHERE tenant_id = ? AND project_code LIKE ?",
     )
-      .bind(`${prefix}%`)
+      .bind(user.tenant.id, `${prefix}%`)
       .first<{ sequence: number | null }>();
     const code = `${prefix}${String((last?.sequence ?? 0) + 1).padStart(4, "0")}`;
     const created = await context.env.DB.prepare(
-      "INSERT INTO projects (project_code,name,shooting_location,starts_at,ends_at,owner_user_id,notes) VALUES (?,?,?,?,?,?,?) RETURNING *",
+      "INSERT INTO projects (tenant_id,project_code,name,shooting_location,starts_at,ends_at,owner_user_id,notes) VALUES (?,?,?,?,?,?,?,?) RETURNING *",
     )
       .bind(
+        user.tenant.id,
         code,
         name,
         typeof body.shooting_location === "string"
@@ -207,16 +221,21 @@ export const registerWorkerReservationRoutes = (
   });
 
   app.get("/api/v1/reservations", async (context) => {
-    await requireWorkerUser(context.env.DB, context.req.header("Cookie"));
+    const user = await requireWorkerUser(
+      context.env.DB,
+      context.req.header("Cookie"),
+    );
     const rows = await context.env.DB.prepare(
       `SELECT r.id, r.project_id, p.project_code, p.name AS project_name,
         r.requester_user_id, r.destination, r.starts_at, r.ends_at, r.status, r.notes, r.version,
         COUNT(ra.asset_id) AS asset_count, GROUP_CONCAT(a.asset_code) AS asset_codes
-       FROM reservations r JOIN projects p ON p.id = r.project_id
-       LEFT JOIN reservation_assets ra ON ra.reservation_id = r.id
-       LEFT JOIN assets a ON a.id = ra.asset_id
-       GROUP BY r.id ORDER BY r.starts_at DESC LIMIT 200`,
-    ).all();
+       FROM reservations r JOIN projects p ON p.id = r.project_id AND p.tenant_id = r.tenant_id
+       LEFT JOIN reservation_assets ra ON ra.reservation_id = r.id AND ra.tenant_id = r.tenant_id
+       LEFT JOIN assets a ON a.id = ra.asset_id AND a.tenant_id = r.tenant_id
+       WHERE r.tenant_id = ? GROUP BY r.id ORDER BY r.starts_at DESC LIMIT 200`,
+    )
+      .bind(user.tenant.id)
+      .all();
     const items = rows.results ?? [];
     return context.json({
       items,
@@ -228,7 +247,10 @@ export const registerWorkerReservationRoutes = (
   });
 
   app.get("/api/v1/reservations/:reservationId/assets", async (context) => {
-    await requireWorkerUser(context.env.DB, context.req.header("Cookie"));
+    const user = await requireWorkerUser(
+      context.env.DB,
+      context.req.header("Cookie"),
+    );
     const reservationId = positiveId(
       context.req.param("reservationId"),
       "予約ID",
@@ -237,14 +259,14 @@ export const registerWorkerReservationRoutes = (
       `SELECT a.id, a.asset_code, a.name, a.manufacturer, a.model_number, a.status,
        ra.checked_out_at, ra.returned_at
        FROM reservation_assets ra JOIN assets a ON a.id = ra.asset_id
-       WHERE ra.reservation_id = ? ORDER BY a.asset_code`,
+       WHERE ra.reservation_id = ? AND ra.tenant_id = ? AND a.tenant_id = ? ORDER BY a.asset_code`,
     )
-      .bind(reservationId)
+      .bind(reservationId, user.tenant.id, user.tenant.id)
       .all();
     const exists = await context.env.DB.prepare(
-      "SELECT 1 FROM reservations WHERE id = ?",
+      "SELECT 1 FROM reservations WHERE id = ? AND tenant_id = ?",
     )
-      .bind(reservationId)
+      .bind(reservationId, user.tenant.id)
       .first();
     if (!exists)
       throw new ApiError(
@@ -286,20 +308,24 @@ export const registerWorkerReservationRoutes = (
         "予約する機材を選択してください。",
       );
     const selectedIds = [...new Set(body.asset_ids.map(Number))];
-    const assetIds = await relatedAssetIds(context.env.DB, selectedIds);
+    const assetIds = await relatedAssetIds(
+      context.env.DB,
+      user.tenant.id,
+      selectedIds,
+    );
     const placeholders = assetIds.map(() => "?").join(", ");
     const [project, assets, conflict] = await context.env.DB.batch([
-      context.env.DB.prepare("SELECT 1 FROM projects WHERE id = ?").bind(
-        projectId,
-      ),
       context.env.DB.prepare(
-        `SELECT id FROM assets WHERE id IN (${placeholders}) AND archived_at IS NULL AND status = 'available'`,
-      ).bind(...assetIds),
+        "SELECT 1 FROM projects WHERE id = ? AND tenant_id = ?",
+      ).bind(projectId, user.tenant.id),
+      context.env.DB.prepare(
+        `SELECT id FROM assets WHERE id IN (${placeholders}) AND tenant_id = ? AND archived_at IS NULL AND status = 'available'`,
+      ).bind(...assetIds, user.tenant.id),
       context.env.DB.prepare(
         `SELECT r.id FROM reservations r JOIN reservation_assets ra ON ra.reservation_id = r.id
-         WHERE r.status IN ('reserved', 'checked_out', 'overdue') AND r.starts_at < ? AND r.ends_at > ?
+         WHERE r.tenant_id = ? AND ra.tenant_id = ? AND r.status IN ('reserved', 'checked_out', 'overdue') AND r.starts_at < ? AND r.ends_at > ?
            AND ra.asset_id IN (${placeholders}) LIMIT 1`,
-      ).bind(endsAt, startsAt, ...assetIds),
+      ).bind(user.tenant.id, user.tenant.id, endsAt, startsAt, ...assetIds),
     ]);
     if (!project.results?.length)
       throw new ApiError(404, "PROJECT_NOT_FOUND", "案件が見つかりません。");
@@ -320,9 +346,10 @@ export const registerWorkerReservationRoutes = (
       typeof body.notes === "string" ? text(body, "notes", 0, 2000) : "";
     const statements: D1PreparedStatement[] = [
       context.env.DB.prepare(
-        `INSERT INTO reservations (project_id, requester_user_id, destination, starts_at, ends_at, status, notes, request_token)
-         VALUES (?, ?, ?, ?, ?, 'reserved', ?, ?)`,
+        `INSERT INTO reservations (tenant_id, project_id, requester_user_id, destination, starts_at, ends_at, status, notes, request_token)
+         VALUES (?, ?, ?, ?, ?, ?, 'reserved', ?, ?)`,
       ).bind(
+        user.tenant.id,
         projectId,
         user.id,
         destination,
@@ -335,9 +362,9 @@ export const registerWorkerReservationRoutes = (
     for (const assetId of assetIds)
       statements.push(
         context.env.DB.prepare(
-          `INSERT INTO reservation_assets (reservation_id, asset_id)
-           SELECT id, ? FROM reservations WHERE request_token = ?`,
-        ).bind(assetId, requestToken),
+          `INSERT INTO reservation_assets (tenant_id, reservation_id, asset_id)
+           SELECT ?, id, ? FROM reservations WHERE request_token = ? AND tenant_id = ?`,
+        ).bind(user.tenant.id, assetId, requestToken, user.tenant.id),
       );
     statements.push(
       workerAudit(
@@ -350,9 +377,9 @@ export const registerWorkerReservationRoutes = (
     );
     await context.env.DB.batch(statements);
     const created = await context.env.DB.prepare(
-      "SELECT id FROM reservations WHERE request_token = ?",
+      "SELECT id FROM reservations WHERE request_token = ? AND tenant_id = ?",
     )
-      .bind(requestToken)
+      .bind(requestToken, user.tenant.id)
       .first<{ id: number }>();
     if (!created)
       throw new ApiError(
@@ -385,9 +412,9 @@ export const registerWorkerReservationRoutes = (
     );
     const body = await readBody(context.req.raw);
     const reservation = await context.env.DB.prepare(
-      "SELECT id, requester_user_id, starts_at, status, version FROM reservations WHERE id = ?",
+      "SELECT id, requester_user_id, starts_at, status, version FROM reservations WHERE id = ? AND tenant_id = ?",
     )
-      .bind(reservationId)
+      .bind(reservationId, user.tenant.id)
       .first<Record<string, unknown>>();
     if (!reservation)
       throw new ApiError(
@@ -424,9 +451,9 @@ export const registerWorkerReservationRoutes = (
       );
     const reason = text(body, "reason", 1, 300);
     const result = await context.env.DB.prepare(
-      "UPDATE reservations SET status = 'cancelled', version = version + 1 WHERE id = ? AND version = ?",
+      "UPDATE reservations SET status = 'cancelled', version = version + 1 WHERE id = ? AND tenant_id = ? AND version = ?",
     )
-      .bind(reservationId, Number(reservation.version))
+      .bind(reservationId, user.tenant.id, Number(reservation.version))
       .run();
     if (result.meta.changes !== 1)
       throw new ApiError(
@@ -456,13 +483,18 @@ export const registerWorkerReservationRoutes = (
     );
     const body = await readBody(context.req.raw);
     const key = idempotencyKey(context.req.header("Idempotency-Key"));
-    const prior = await existingIdempotency(context.env.DB, key, body);
+    const prior = await existingIdempotency(
+      context.env.DB,
+      user.tenant.id,
+      key,
+      body,
+    );
     if (prior) return context.json(prior.body, prior.status as 201);
     const reservationId = positiveId(body.reservation_id, "予約ID");
     const reservation = await context.env.DB.prepare(
-      "SELECT requester_user_id, destination, status FROM reservations WHERE id = ?",
+      "SELECT requester_user_id, destination, status FROM reservations WHERE id = ? AND tenant_id = ?",
     )
-      .bind(reservationId)
+      .bind(reservationId, user.tenant.id)
       .first<Record<string, unknown>>();
     if (!reservation)
       throw new ApiError(
@@ -490,11 +522,11 @@ export const registerWorkerReservationRoutes = (
     const [plannedResult, assetsResult] = await context.env.DB.batch([
       context.env.DB.prepare(
         `SELECT a.asset_code FROM reservation_assets ra JOIN assets a ON a.id = ra.asset_id
-         WHERE ra.reservation_id = ? AND ra.checked_out_at IS NULL`,
-      ).bind(reservationId),
+         WHERE ra.reservation_id = ? AND ra.tenant_id = ? AND a.tenant_id = ? AND ra.checked_out_at IS NULL`,
+      ).bind(reservationId, user.tenant.id, user.tenant.id),
       context.env.DB.prepare(
-        `SELECT id, asset_code, status, location_id FROM assets WHERE asset_code IN (${marks}) AND archived_at IS NULL`,
-      ).bind(...codes),
+        `SELECT id, asset_code, status, location_id FROM assets WHERE asset_code IN (${marks}) AND tenant_id = ? AND archived_at IS NULL`,
+      ).bind(...codes, user.tenant.id),
     ]);
     const planned = new Set(
       (plannedResult.results ?? []).map((row) =>
@@ -540,19 +572,20 @@ export const registerWorkerReservationRoutes = (
       if (!isPlanned)
         statements.push(
           context.env.DB.prepare(
-            "INSERT INTO reservation_assets (reservation_id, asset_id) VALUES (?, ?)",
-          ).bind(reservationId, Number(asset.id)),
+            "INSERT INTO reservation_assets (tenant_id, reservation_id, asset_id) VALUES (?, ?, ?)",
+          ).bind(user.tenant.id, reservationId, Number(asset.id)),
         );
       statements.push(
         context.env.DB.prepare(
-          "UPDATE reservation_assets SET checked_out_at = ? WHERE reservation_id = ? AND asset_id = ?",
-        ).bind(checkedOutAt, reservationId, Number(asset.id)),
+          "UPDATE reservation_assets SET checked_out_at = ? WHERE reservation_id = ? AND asset_id = ? AND tenant_id = ?",
+        ).bind(checkedOutAt, reservationId, Number(asset.id), user.tenant.id),
         context.env.DB.prepare(
-          "UPDATE assets SET status = 'checked_out', location_id = NULL, version = version + 1, updated_at = ? WHERE id = ?",
-        ).bind(checkedOutAt, Number(asset.id)),
+          "UPDATE assets SET status = 'checked_out', location_id = NULL, version = version + 1, updated_at = ? WHERE id = ? AND tenant_id = ?",
+        ).bind(checkedOutAt, Number(asset.id), user.tenant.id),
         context.env.DB.prepare(
-          "INSERT INTO checkout_inspections (reservation_id, asset_id, is_planned, notes, inspected_by_user_id) VALUES (?, ?, ?, ?, ?)",
+          "INSERT INTO checkout_inspections (tenant_id, reservation_id, asset_id, is_planned, notes, inspected_by_user_id) VALUES (?, ?, ?, ?, ?, ?)",
         ).bind(
+          user.tenant.id,
           reservationId,
           Number(asset.id),
           isPlanned ? 1 : 0,
@@ -560,8 +593,9 @@ export const registerWorkerReservationRoutes = (
           user.id,
         ),
         context.env.DB.prepare(
-          "INSERT INTO asset_movements (asset_id, movement_type, from_location_id, external_destination, reason, actor_user_id) VALUES (?, 'checkout', ?, ?, ?, ?)",
+          "INSERT INTO asset_movements (tenant_id, asset_id, movement_type, from_location_id, external_destination, reason, actor_user_id) VALUES (?, ?, 'checkout', ?, ?, ?, ?)",
         ).bind(
+          user.tenant.id,
           Number(asset.id),
           asset.location_id === null ? null : Number(asset.location_id),
           String(reservation.destination),
@@ -572,8 +606,8 @@ export const registerWorkerReservationRoutes = (
     }
     statements.push(
       context.env.DB.prepare(
-        "UPDATE reservations SET status = 'checked_out', version = version + 1 WHERE id = ?",
-      ).bind(reservationId),
+        "UPDATE reservations SET status = 'checked_out', version = version + 1 WHERE id = ? AND tenant_id = ?",
+      ).bind(reservationId, user.tenant.id),
       workerAudit(
         context.env.DB,
         user.id,
@@ -582,8 +616,15 @@ export const registerWorkerReservationRoutes = (
         reservationId,
       ),
       context.env.DB.prepare(
-        "INSERT INTO idempotency_records (idempotency_key, user_id, request_hash, response_status, response_body) VALUES (?, ?, ?, ?, ?)",
-      ).bind(key, user.id, JSON.stringify(body), 201, JSON.stringify(result)),
+        "INSERT INTO idempotency_records (tenant_id, idempotency_key, user_id, request_hash, response_status, response_body) VALUES (?, ?, ?, ?, ?, ?)",
+      ).bind(
+        user.tenant.id,
+        key,
+        user.id,
+        JSON.stringify(body),
+        201,
+        JSON.stringify(result),
+      ),
     );
     await context.env.DB.batch(statements);
     return context.json(result, 201);
@@ -596,13 +637,18 @@ export const registerWorkerReservationRoutes = (
     );
     const body = await readBody(context.req.raw);
     const key = idempotencyKey(context.req.header("Idempotency-Key"));
-    const prior = await existingIdempotency(context.env.DB, key, body);
+    const prior = await existingIdempotency(
+      context.env.DB,
+      user.tenant.id,
+      key,
+      body,
+    );
     if (prior) return context.json(prior.body, prior.status as 201);
     const reservationId = positiveId(body.reservation_id, "予約ID");
     const reservation = await context.env.DB.prepare(
-      "SELECT requester_user_id, status FROM reservations WHERE id = ?",
+      "SELECT requester_user_id, status FROM reservations WHERE id = ? AND tenant_id = ?",
     )
-      .bind(reservationId)
+      .bind(reservationId, user.tenant.id)
       .first<Record<string, unknown>>();
     if (!reservation)
       throw new ApiError(
@@ -648,10 +694,10 @@ export const registerWorkerReservationRoutes = (
     const marks = assetCodes.map(() => "?").join(", ");
     const checkedOut = await context.env.DB.prepare(
       `SELECT a.id, a.asset_code FROM reservation_assets ra JOIN assets a ON a.id = ra.asset_id
-       WHERE ra.reservation_id = ? AND ra.checked_out_at IS NOT NULL AND ra.returned_at IS NULL
+       WHERE ra.reservation_id = ? AND ra.tenant_id = ? AND a.tenant_id = ? AND ra.checked_out_at IS NOT NULL AND ra.returned_at IS NULL
          AND a.asset_code IN (${marks})`,
     )
-      .bind(reservationId, ...assetCodes)
+      .bind(reservationId, user.tenant.id, user.tenant.id, ...assetCodes)
       .all<{ id: number; asset_code: string }>();
     if ((checkedOut.results?.length ?? 0) !== assetCodes.length)
       throw new ApiError(
@@ -692,9 +738,9 @@ export const registerWorkerReservationRoutes = (
     if (locations.size) {
       const ids = [...locations];
       const found = await context.env.DB.prepare(
-        `SELECT id FROM locations WHERE id IN (${ids.map(() => "?").join(", ")}) AND is_active = 1 AND archived_at IS NULL`,
+        `SELECT id FROM locations WHERE id IN (${ids.map(() => "?").join(", ")}) AND tenant_id = ? AND is_active = 1 AND archived_at IS NULL`,
       )
-        .bind(...ids)
+        .bind(...ids, user.tenant.id)
         .all();
       if ((found.results?.length ?? 0) !== ids.length)
         throw new ApiError(
@@ -720,8 +766,9 @@ export const registerWorkerReservationRoutes = (
           : "";
       statements.push(
         context.env.DB.prepare(
-          "INSERT INTO return_inspections (reservation_id, asset_id, condition_status, operation_checked, returned_location_id, notes, inspector_user_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+          "INSERT INTO return_inspections (tenant_id, reservation_id, asset_id, condition_status, operation_checked, returned_location_id, notes, inspector_user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         ).bind(
+          user.tenant.id,
           reservationId,
           asset.id,
           condition,
@@ -734,26 +781,33 @@ export const registerWorkerReservationRoutes = (
       if (condition !== "missing")
         statements.push(
           context.env.DB.prepare(
-            "UPDATE reservation_assets SET returned_at = ? WHERE reservation_id = ? AND asset_id = ?",
-          ).bind(returnedAt, reservationId, asset.id),
+            "UPDATE reservation_assets SET returned_at = ? WHERE reservation_id = ? AND asset_id = ? AND tenant_id = ?",
+          ).bind(returnedAt, reservationId, asset.id, user.tenant.id),
           context.env.DB.prepare(
-            "UPDATE assets SET status = ?, location_id = ?, version = version + 1, updated_at = ? WHERE id = ?",
+            "UPDATE assets SET status = ?, location_id = ?, version = version + 1, updated_at = ? WHERE id = ? AND tenant_id = ?",
           ).bind(
             condition === "damaged" ? "damaged" : "available",
             locationId,
             returnedAt,
             asset.id,
+            user.tenant.id,
           ),
           context.env.DB.prepare(
-            "INSERT INTO asset_movements (asset_id, movement_type, to_location_id, reason, actor_user_id) VALUES (?, 'return', ?, ?, ?)",
-          ).bind(asset.id, locationId, notes || "予約返却", user.id),
+            "INSERT INTO asset_movements (tenant_id, asset_id, movement_type, to_location_id, reason, actor_user_id) VALUES (?, ?, 'return', ?, ?, ?)",
+          ).bind(
+            user.tenant.id,
+            asset.id,
+            locationId,
+            notes || "予約返却",
+            user.id,
+          ),
         );
     }
     await context.env.DB.batch(statements);
     const remaining = await context.env.DB.prepare(
-      "SELECT COUNT(*) AS count FROM reservation_assets WHERE reservation_id = ? AND checked_out_at IS NOT NULL AND returned_at IS NULL",
+      "SELECT COUNT(*) AS count FROM reservation_assets WHERE reservation_id = ? AND tenant_id = ? AND checked_out_at IS NOT NULL AND returned_at IS NULL",
     )
-      .bind(reservationId)
+      .bind(reservationId, user.tenant.id)
       .first<{ count: number }>();
     const status =
       Number(remaining?.count ?? 0) === 0
@@ -772,8 +826,8 @@ export const registerWorkerReservationRoutes = (
     };
     await context.env.DB.batch([
       context.env.DB.prepare(
-        "UPDATE reservations SET status = ?, version = version + 1 WHERE id = ?",
-      ).bind(status, reservationId),
+        "UPDATE reservations SET status = ?, version = version + 1 WHERE id = ? AND tenant_id = ?",
+      ).bind(status, reservationId, user.tenant.id),
       workerAudit(
         context.env.DB,
         user.id,
@@ -782,8 +836,15 @@ export const registerWorkerReservationRoutes = (
         reservationId,
       ),
       context.env.DB.prepare(
-        "INSERT INTO idempotency_records (idempotency_key, user_id, request_hash, response_status, response_body) VALUES (?, ?, ?, ?, ?)",
-      ).bind(key, user.id, JSON.stringify(body), 201, JSON.stringify(result)),
+        "INSERT INTO idempotency_records (tenant_id, idempotency_key, user_id, request_hash, response_status, response_body) VALUES (?, ?, ?, ?, ?, ?)",
+      ).bind(
+        user.tenant.id,
+        key,
+        user.id,
+        JSON.stringify(body),
+        201,
+        JSON.stringify(result),
+      ),
     ]);
     return context.json(result, 201);
   });

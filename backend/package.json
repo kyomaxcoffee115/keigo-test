@@ -17,11 +17,11 @@
     "db:backup": "tsx src/backupDatabase.ts",
     "db:restore": "tsx src/restoreDatabase.ts",
     "db:export-d1": "tsx src/exportD1Import.ts",
+    "saas:prepare-cutover": "tsx src/prepareSaasCutover.ts",
     "e2e:setup": "tsx src/e2eSetup.ts",
     "cf:types": "wrangler types",
-    "cf:d1:migrate:local": "wrangler d1 migrations apply cinegu-staging --local",
-    "cf:d1:migrate:staging": "wrangler d1 migrations apply cinegu-staging --remote",
-    "cf:d1:migrate:production": "wrangler d1 migrations apply cinegu-production --remote --env production",
+    "cf:d1:migrate:local": "wrangler d1 migrations apply cinegu-production --local",
+    "cf:d1:migrate:production": "wrangler d1 migrations apply cinegu-production --remote",
     "cf:dev": "wrangler dev"
   },
   "dependencies": {

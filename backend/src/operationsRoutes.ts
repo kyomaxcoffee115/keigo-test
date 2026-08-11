@@ -201,7 +201,7 @@ export const registerOperationsRoutes = (app: Hono, database: AppDatabase) => {
       )
       .all(today, tomorrow) as Array<Record<string, unknown>>;
     const insert = database.prepare(
-      "INSERT OR IGNORE INTO notifications (user_id, notification_type, target_type, target_id, notification_date, message) VALUES (?, ?, ?, ?, ?, ?)",
+      "INSERT OR IGNORE INTO notifications (tenant_id,user_id,notification_type,target_type,target_id,notification_date,message) VALUES (1,?,?,?,?,?,?)",
     );
     let created = 0;
     for (const reservation of reservations) {

@@ -23,6 +23,7 @@ import UserProfilePanel from "./UserProfilePanel.vue";
 import { categoryArtwork } from "./categoryArt.js";
 import CheckoutPanel from "./CheckoutPanel.vue";
 import ReturnPanel from "./ReturnPanel.vue";
+import PlatformConsole from "./PlatformConsole.vue";
 
 interface Asset {
   id: number;
@@ -58,6 +59,13 @@ interface AuthenticatedUser {
   display_name: string;
   roles: string[];
   permissions: string[];
+  email?: string | null;
+  tenant?: {
+    tenant_code: string;
+    name: string;
+    status: string;
+    trial_expires_at: string | null;
+  };
   departments: Array<{
     id: number;
     department_code: string;
@@ -83,9 +91,20 @@ const selectedSavedSearchId = ref<number | null>(null);
 const loading = ref(false);
 const error = ref("");
 const user = ref<AuthenticatedUser | null>(null);
-const loginUserId = ref("");
+const loginEmail = ref("");
 const loginPassword = ref("");
 const loginError = ref("");
+const signUpMode = ref(false);
+const signUp = ref({
+  tenant_name: "",
+  tenant_code: "",
+  display_name: "",
+  email: "",
+  password: "",
+});
+const signUpMessage = ref("");
+const verificationToken = ref("");
+const invitationPassword = ref("");
 const online = ref(navigator.onLine);
 const activeView = ref<AppId>("apps");
 const scannerOpen = ref(false);
@@ -93,6 +112,8 @@ const detailAssetCode = ref("");
 const labelAssetIds = ref<number[]>([]);
 const selectedAssetIds = ref<number[]>([]);
 const profileOpen = ref(false);
+const platformMode =
+  new URLSearchParams(window.location.search).get("platform") === "1";
 const currentRoleLabel = computed(() =>
   user.value ? roleName(user.value.roles) : "未ログイン",
 );
@@ -114,6 +135,17 @@ const primeOfflineData = async () => {
     // 通信断中はService Workerのキャッシュだけを利用する。
   }
 };
+const openRequestedQr = async () => {
+  const parameters = new URLSearchParams(window.location.search);
+  const tenant = parameters.get("tenant");
+  const token = parameters.get("asset_token");
+  if (!tenant || !token) return false;
+  const asset = await request<{ asset_code: string }>(
+    `/api/v1/assets/by-qr/${encodeURIComponent(tenant)}/${encodeURIComponent(token)}`,
+  );
+  showAsset(asset.asset_code);
+  return true;
+};
 const loadSavedSearches = async () => {
   savedSearches.value = (
     await request<{ items: SavedSearch[] }>("/api/v1/saved-searches")
@@ -132,7 +164,7 @@ const login = async () => {
       headers: { "Content-Type": "application/json" },
       credentials: "include",
       body: JSON.stringify({
-        user_id: loginUserId.value,
+        email: loginEmail.value,
         password: loginPassword.value,
       }),
     });
@@ -152,6 +184,7 @@ const login = async () => {
     loginPassword.value = "";
     await Promise.all([load(), loadSavedSearches(), loadCategories()]);
     await primeOfflineData();
+    if (await openRequestedQr()) return;
     const requestedAsset = new URLSearchParams(window.location.search)
       .get("asset")
       ?.toUpperCase();
@@ -163,6 +196,49 @@ const login = async () => {
         : cause instanceof Error
           ? cause.message
           : "ログインできませんでした。";
+  }
+};
+const submitSignUp = async () => {
+  loginError.value = "";
+  signUpMessage.value = "";
+  try {
+    const response = await fetch("/api/v1/public/tenants/sign-up", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(signUp.value),
+    });
+    if (!response.ok) {
+      const body = (await response.json().catch(() => ({}))) as {
+        error?: { message?: string };
+      };
+      throw new Error(
+        body.error?.message ?? "企業登録を開始できませんでした。",
+      );
+    }
+    signUpMessage.value =
+      "認証メールを送信しました。24時間以内にメールのリンクを開いてください。";
+  } catch (cause) {
+    loginError.value =
+      cause instanceof Error
+        ? cause.message
+        : "企業登録を開始できませんでした。";
+  }
+};
+const confirmEmail = async () => {
+  const response = await fetch("/api/v1/public/email-verifications/confirm", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      token: verificationToken.value,
+      password: invitationPassword.value || undefined,
+    }),
+  });
+  signUpMessage.value = response.ok
+    ? "メールアドレスを確認しました。ログインしてください。"
+    : "認証リンクが無効・期限切れ、またはパスワードが正しくありません。";
+  if (response.ok) {
+    verificationToken.value = "";
+    history.replaceState({}, "", window.location.pathname);
   }
 };
 const logout = async () => {
@@ -276,6 +352,8 @@ const openLabels = () => {
   labelAssetIds.value = [...selectedAssetIds.value];
 };
 onMounted(async () => {
+  verificationToken.value =
+    new URLSearchParams(window.location.search).get("verify") ?? "";
   window.addEventListener("online", () => {
     online.value = true;
   });
@@ -288,6 +366,7 @@ onMounted(async () => {
     ).user;
     await Promise.all([load(), loadSavedSearches(), loadCategories()]);
     await primeOfflineData();
+    if (await openRequestedQr()) return;
     const assetCode = new URLSearchParams(window.location.search)
       .get("asset")
       ?.toUpperCase();
@@ -299,16 +378,32 @@ onMounted(async () => {
 </script>
 
 <template>
-  <main class="app-shell">
+  <PlatformConsole v-if="platformMode" />
+  <main v-else class="app-shell">
     <section v-if="!user" class="login-panel">
       <span class="eyebrow">CINEGU EQUIPMENT CONTROL</span>
       <h1>機材個体管理</h1>
       <p>個体ID・QR・場所・状態を、撮影現場から確実に管理します。</p>
-      <form @submit.prevent="login">
+      <form v-if="verificationToken" @submit.prevent="confirmEmail">
+        <h2>招待を有効化</h2>
+        <p>メールアドレスを確認し、ご自身のパスワードを設定してください。</p>
         <label
-          >ユーザーID<input
-            v-model="loginUserId"
-            autocomplete="username"
+          >新しいパスワード<input
+            v-model="invitationPassword"
+            type="password"
+            autocomplete="new-password"
+            required
+            minlength="12"
+        /></label>
+        <p v-if="signUpMessage" class="message">{{ signUpMessage }}</p>
+        <button class="primary" type="submit">利用を開始</button>
+      </form>
+      <form v-else-if="!signUpMode" @submit.prevent="login">
+        <label
+          >メールアドレス<input
+            v-model="loginEmail"
+            type="email"
+            autocomplete="email"
             required
             minlength="3"
         /></label>
@@ -325,8 +420,55 @@ onMounted(async () => {
           ログイン
         </button>
       </form>
+      <form v-else @submit.prevent="submitSignUp">
+        <label
+          >会社名<input v-model="signUp.tenant_name" required maxlength="120"
+        /></label>
+        <label
+          >企業コード<input
+            v-model="signUp.tenant_code"
+            required
+            pattern="[a-z0-9-]{2,31}"
+            placeholder="example-company"
+        /></label>
+        <label
+          >管理者表示名<input
+            v-model="signUp.display_name"
+            required
+            maxlength="50"
+        /></label>
+        <label
+          >管理者メール<input v-model="signUp.email" type="email" required
+        /></label>
+        <label
+          >パスワード<input
+            v-model="signUp.password"
+            type="password"
+            autocomplete="new-password"
+            required
+            minlength="12"
+        /></label>
+        <p v-if="signUpMessage" class="message">{{ signUpMessage }}</p>
+        <p v-if="loginError" class="message error">{{ loginError }}</p>
+        <button class="primary" type="submit" :disabled="!online">
+          14日間無料で開始
+        </button>
+      </form>
+      <p v-if="!signUpMode && signUpMessage" class="message">
+        {{ signUpMessage }}
+      </p>
+      <button
+        type="button"
+        class="secondary"
+        @click="
+          signUpMode = !signUpMode;
+          loginError = '';
+        "
+      >
+        {{ signUpMode ? "ログインへ戻る" : "会社を新規登録" }}
+      </button>
       <small
-        >初期管理者は管理用CLIで作成します。一般ユーザーの自己登録はありません。</small
+        >既存ユーザーは企業管理者から届く招待メールを利用してください。</small
       >
     </section>
     <div v-if="user" class="workspace-shell">

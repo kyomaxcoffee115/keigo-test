@@ -16,11 +16,13 @@ try {
   const { hash, salt } = await hashPassword("E2E-test-password-123");
   const user = database
     .prepare(
-      "INSERT INTO users (user_id, display_name, password_hash, password_salt) VALUES ('e2e.admin', 'E2E管理者', ?, ?)",
+      "INSERT INTO users (tenant_id,user_id,display_name,password_hash,password_salt) SELECT id,'e2e.admin','E2E管理者',?,? FROM tenants WHERE tenant_code='cinegu'",
     )
     .run(hash, salt);
   database
-    .prepare("INSERT INTO user_roles (user_id, role_code) VALUES (?, 'admin')")
+    .prepare(
+      "INSERT INTO user_roles (tenant_id,user_id,role_code) SELECT tenant_id,id,'admin' FROM users WHERE id=?",
+    )
     .run(user.lastInsertRowid);
   const location = database
     .prepare(

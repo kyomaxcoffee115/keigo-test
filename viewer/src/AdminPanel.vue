@@ -10,6 +10,7 @@ interface User {
   id: number;
   user_id: string;
   display_name: string;
+  email: string | null;
   status: "active" | "suspended";
   roles: string[];
   last_login_at: string | null;
@@ -82,9 +83,9 @@ const assignmentUserId = ref<number | null>(null);
 const assignmentDepartmentIds = ref<number[]>([]);
 const primaryDepartmentId = ref<number | null>(null);
 const form = reactive({
-  user_id: "",
+  existing_user_id: null as number | null,
+  email: "",
   display_name: "",
-  password: "",
   role: "user",
 });
 const roleChoices = [
@@ -250,16 +251,25 @@ const reviewAccessRequest = (
   });
 const createUser = () =>
   run(async () => {
-    await apiPost("/api/v1/admin/users", form);
+    await apiPost("/api/v1/admin/invitations", form);
     Object.assign(form, {
-      user_id: "",
+      existing_user_id: null,
+      email: "",
       display_name: "",
-      password: "",
       role: "user",
     });
-    message.value = "ユーザーを作成しました。";
+    message.value = "招待メールを送信しました。";
     await load();
   });
+const selectInvitationTarget = () => {
+  if (!form.existing_user_id) return;
+  const selected = users.value.find(
+    (user) => user.id === form.existing_user_id,
+  );
+  if (!selected) return;
+  form.display_name = selected.display_name;
+  form.role = selected.roles[0] ?? "user";
+};
 const setStatus = (user: User) =>
   run(async () => {
     const next = user.status === "active" ? "suspended" : "active";
@@ -305,21 +315,31 @@ onMounted(() => run(load));
     <div class="admin-layout">
       <article class="panel admin-form">
         <span class="eyebrow">NEW USER</span>
-        <h2>ユーザーを作成</h2>
+        <h2>ユーザーを招待</h2>
         <form @submit.prevent="createUser">
           <label
-            >ユーザーID<input
-              v-model="form.user_id"
-              required
-              pattern="[A-Za-z0-9._-]+" /></label
-          ><label>表示名<input v-model="form.display_name" required /></label
-          ><label
-            >初期パスワード<input
-              v-model="form.password"
-              type="password"
-              minlength="12"
-              required
+            >招待対象<select
+              v-model="form.existing_user_id"
+              @change="selectInvitationTarget"
+            >
+              <option :value="null">新しいユーザー</option>
+              <option
+                v-for="candidate in users.filter(
+                  (item) => item.status === 'suspended' && !item.email,
+                )"
+                :key="candidate.id"
+                :value="candidate.id"
+              >
+                既存IDを引き継ぐ: {{ candidate.display_name }} ({{
+                  candidate.user_id
+                }})
+              </option>
+            </select></label
+          >
+          <label
+            >メールアドレス<input v-model="form.email" type="email" required
           /></label>
+          <label>表示名<input v-model="form.display_name" required /></label>
           <label
             >ロール<select v-model="form.role" required>
               <option
@@ -331,7 +351,9 @@ onMounted(() => run(load));
               </option>
             </select></label
           >
-          <button class="primary" :disabled="busy || !online">作成</button>
+          <button class="primary" :disabled="busy || !online">
+            招待メールを送る
+          </button>
         </form>
       </article>
       <article class="panel">

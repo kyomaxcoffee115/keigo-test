@@ -25,7 +25,20 @@
 
 OpenAPI仕様を機械可読な正本とし、各APIの入力・成功応答・エラー応答を実装前に`openapi.yaml`へ定義する。
 
-QRラベルは`PUBLIC_APP_URL/?asset=CG-000001`形式でログイン必須のViewerを開く。`/labels/print`は実際に印刷ダイアログを開く直前に呼び出し、個体ごとの印刷者・印刷日時を追記する。
+QRラベルは企業コードと不透明トークンを含むURLでログイン必須のViewerを開く。`GET /assets/by-qr/{tenant_code}/{token}`はログイン中企業と一致する個体だけを返し、不一致は404とする。`/labels/print`は実際に印刷ダイアログを開く直前に呼び出し、個体ごとの印刷者・印刷日時を追記する。
+
+## SaaS公開API（v1.1）
+
+| API | 用途 |
+| --- | --- |
+| `POST /public/tenants/sign-up` | 企業名・企業コード・管理者メール・パスワードで14日試用を作成する。メール認証前はログイン不可。 |
+| `POST /public/email-verifications/confirm` | ハッシュ保存された24時間期限トークンでメールを認証する。 |
+| `POST /platform/bootstrap` | Worker Secretによる一度限りの運営者初期化。公開運用後は使わない。 |
+| `POST /platform/auth/login` | 企業利用者と分離した運営者ログイン。 |
+| `GET /platform/tenants` | 運営者用の企業一覧・利用量表示。 |
+| `PATCH /platform/tenants/{id}` | 運営者による`active`・`suspended`・`cancelled`への状態変更。停止時は企業セッションを失効する。 |
+
+すべての通常APIは、Cookieセッションから導出した`tenant_id`で必ず対象を絞る。本文、URL、QRに含まれる企業IDで切り替えるAPIは設けない。
 
 ## 持出・返却の確定操作
 
@@ -61,7 +74,7 @@ QRラベルは`PUBLIC_APP_URL/?asset=CG-000001`形式でログイン必須のVie
 
 ## システム管理とバックアップ
 
-- ユーザーは必ず一つのロールを持つ。`POST /admin/users`は単一の`role`を受け取り、複数ロールの割当は受け付けない。ロール変更希望の承認時は既存ロールを置き換える。
+- ユーザーは必ず一つのロールを持つ。新規利用者は`POST /admin/invitations`で単一の`role`とメールアドレスを指定して招待し、本人のメール認証とパスワード設定後に利用開始する。旧`POST /admin/users`は410で拒否する。ロール変更希望の承認時は既存ロールを置き換える。
 - 本人は`PATCH /auth/profile`で表示名を変更し、`POST /auth/password`で現在のパスワードを確認してからパスワードを変更できる。変更時は全セッションを失効する。
 - 本人は`POST /auth/access-requests`でロール・権限変更希望を理由付きで申請し、`GET /auth/access-requests`で状態を確認する。申請だけでは権限を変更しない。
 - 管理者は`PATCH /admin/users/{userId}`で利用者を有効化・停止できる。停止時はその利用者の有効なセッションをすべて失効し、自分自身と最後の有効管理者は停止できない。

@@ -14,17 +14,17 @@ beforeEach(async () => {
   const { hash, salt } = await hashPassword("long-enough-password");
   const user = database
     .prepare(
-      "INSERT INTO users (user_id, display_name, password_hash, password_salt) VALUES ('manager', '機材管理者', ?, ?)",
+      "INSERT INTO users (tenant_id,user_id, display_name, password_hash, password_salt) VALUES (1,'manager', '機材管理者', ?, ?)",
     )
     .run(hash, salt);
   database
     .prepare(
-      "INSERT INTO user_roles (user_id, role_code) VALUES (?, 'asset_manager')",
+      "INSERT INTO user_roles (tenant_id,user_id,role_code) VALUES (1,?,'asset_manager')",
     )
     .run(user.lastInsertRowid);
   database
     .prepare(
-      "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, '2099-01-01T00:00:00.000Z')",
+      "INSERT INTO sessions (tenant_id,token_hash, user_id, expires_at) VALUES (1,?, ?, '2099-01-01T00:00:00.000Z')",
     )
     .run(
       createHash("sha256").update("workflow-session").digest("hex"),
@@ -32,7 +32,7 @@ beforeEach(async () => {
     );
   database
     .prepare(
-      "INSERT INTO locations (location_code, name, location_type) VALUES ('WH-A', 'A倉庫', 'warehouse'), ('WH-B', 'B倉庫', 'warehouse')",
+      "INSERT INTO locations (tenant_id,location_code, name, location_type) VALUES (1,'WH-A', 'A倉庫', 'warehouse'), (1,'WH-B', 'B倉庫', 'warehouse')",
     )
     .run();
   cookie = "cinegu_session=workflow-session";
@@ -60,7 +60,7 @@ const addAsset = (code: string, name: string, locationId = 1) =>
   Number(
     database
       .prepare(
-        "INSERT INTO assets (asset_code, name, manufacturer, model_number, location_id) VALUES (?, ?, 'ARRI', 'TEST', ?)",
+        "INSERT INTO assets (tenant_id,asset_code, name, manufacturer, model_number, location_id) VALUES (1,?, ?, 'ARRI', 'TEST', ?)",
       )
       .run(code, name, locationId).lastInsertRowid,
   );
@@ -71,13 +71,13 @@ describe("持出と返却", () => {
     const childId = addAsset("CG-000002", "バッテリー");
     database
       .prepare(
-        "INSERT INTO asset_relations (parent_asset_id, child_asset_id) VALUES (?, ?)",
+        "INSERT INTO asset_relations (tenant_id,parent_asset_id,child_asset_id) VALUES (1,?,?)",
       )
       .run(parentId, childId);
     const projectId = Number(
       database
         .prepare(
-          "INSERT INTO projects (project_code, name, starts_at, ends_at) VALUES ('PJ-1', '撮影', '2026-08-01T00:00:00.000Z', '2026-08-10T00:00:00.000Z')",
+          "INSERT INTO projects (tenant_id,project_code, name, starts_at, ends_at) VALUES (1,'PJ-1', '撮影', '2026-08-01T00:00:00.000Z', '2026-08-10T00:00:00.000Z')",
         )
         .run().lastInsertRowid,
     );
@@ -91,12 +91,12 @@ describe("持出と返却", () => {
     const reservationId = Number(
       database
         .prepare(
-          "INSERT INTO reservations (project_id, requester_user_id, destination, starts_at, ends_at, status) VALUES (?, ?, '横浜ロケ', '2026-08-02T00:00:00.000Z', '2026-08-04T00:00:00.000Z', 'reserved')",
+          "INSERT INTO reservations (tenant_id,project_id,requester_user_id,destination,starts_at,ends_at,status) VALUES (1,?,?,'横浜ロケ','2026-08-02T00:00:00.000Z','2026-08-04T00:00:00.000Z','reserved')",
         )
         .run(projectId, userId).lastInsertRowid,
     );
     const addReserved = database.prepare(
-      "INSERT INTO reservation_assets (reservation_id, asset_id) VALUES (?, ?)",
+      "INSERT INTO reservation_assets (tenant_id,reservation_id,asset_id) VALUES (1,?,?)",
     );
     addReserved.run(reservationId, parentId);
     addReserved.run(reservationId, childId);

@@ -9,6 +9,7 @@ import { registerWorkerProcurementRoutes } from "./workerProcurement.js";
 import { registerWorkerOperationRoutes } from "./workerOperations.js";
 import { registerWorkerMaintenanceRoutes } from "./workerMaintenance.js";
 import { registerWorkerStocktakeRoutes } from "./workerStocktakes.js";
+import { registerWorkerSaasRoutes } from "./workerSaas.js";
 
 const app = new Hono<{ Bindings: WorkerBindings }>();
 
@@ -33,6 +34,7 @@ app.onError(errorResponse);
 app.get("/api/health", (context) =>
   context.json({ status: "ok", runtime: "workers" }),
 );
+registerWorkerSaasRoutes(app);
 registerWorkerAuthRoutes(app);
 registerWorkerAdminRoutes(app);
 registerWorkerAssetRoutes(app);
